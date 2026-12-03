@@ -139,3 +139,7 @@
 
 ## 1.5.1
 - Fixed an incorrectly escaped URL regular expression in the skin search result downloader that prevented the TypeScript build from parsing.
+
+
+## 1.5.2
+- Declared the missing React state hooks for Skin Service address, root URL, and busy state.

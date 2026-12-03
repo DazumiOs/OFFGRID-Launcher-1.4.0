@@ -94,6 +94,9 @@ export default function App() {
   const [skinSearchNick, setSkinSearchNick] = useState("");
   const [skinSearchPreview, setSkinSearchPreview] = useState("");
   const [skinSearchLoading, setSkinSearchLoading] = useState(false);
+  const [skinServiceRoot, setSkinServiceRoot] = useState("");
+  const [skinServiceAddress, setSkinServiceAddress] = useState("");
+  const [skinServiceBusy, setSkinServiceBusy] = useState(false);
   const [modQuery, setModQuery] = useState("");
   const [modResults, setModResults] = useState<ModHit[]>([]);
   const [modLoading, setModLoading] = useState(false);

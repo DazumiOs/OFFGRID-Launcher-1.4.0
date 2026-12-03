@@ -1,6 +1,6 @@
 [package]
 name = "offgrid-launcher"
-version = "1.5.1"
+version = "1.5.2"
 description = "OffGrid Launcher for Minecraft"
 authors = ["OffGrid"]
 edition = "2021"
