@@ -154,3 +154,7 @@
 - Kept local PNG skin installation and CustomSkinLoader integration.
 - Removed the obsolete OffGridSkinService provider from local CustomSkinLoader configuration.
 - Updated the skin manager note to explain that CustomSkinLoader handles skins from player names without a separate OffGrid server.
+
+
+## 1.5.5
+- Fixed mismatched JSX closing tags in the skin manager after removing the experimental LAN Skin Service panel.

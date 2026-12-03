@@ -972,7 +972,6 @@ export default function App() {
                     <p>CustomSkinLoader самостійно завантажує доступні скіни за Minecraft-ніками. За результатами тестування Offline-профілів окремий сервер для цього не потрібен.</p>
                     <span className="skin-status">Працює через CustomSkinLoader</span>
                   </div>
-                  </div>
                 </section>
               </div>
             </div>
