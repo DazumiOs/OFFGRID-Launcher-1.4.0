@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3 } from "lucide-react";
+import { SkinViewer } from "skinview3d";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
@@ -19,6 +20,38 @@ type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmod
 type MainView = "dashboard" | "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
+
+function MinecraftSkinViewer({ skin, className = "" }: { skin: string; className?: string }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-label", "Інтерактивна 3D-модель Minecraft");
+    host.replaceChildren(canvas);
+    const viewer = new SkinViewer({
+      canvas,
+      width: Math.max(220, host.clientWidth || 260),
+      height: Math.max(250, host.clientHeight || 300),
+      skin: skin || "https://mc-heads.net/skin/Steve",
+    });
+    viewer.controls.enableRotate = true;
+    viewer.controls.enableZoom = true;
+    viewer.controls.enablePan = false;
+    const resize = () => {
+      if (!host.isConnected) return;
+      viewer.setSize(Math.max(220, host.clientWidth || 260), Math.max(250, host.clientHeight || 300));
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      viewer.dispose();
+      host.replaceChildren();
+    };
+  }, [skin]);
+  return <div className={`minecraft-viewer ${className}`} ref={hostRef}><span className="viewer-hint">Перетягуй мишкою, щоб обертати</span></div>;
+}
 
 export default function App() {
   const [instances, setInstances] = useState<Instance[]>([]);
@@ -872,9 +905,7 @@ export default function App() {
                 </div>
                 <div className="player-stage" aria-label="Попередній перегляд скіну гравця">
                   <div className="player-glow"/>
-                  {skinImage ? <div className="skin-stage-card"><img src={skinImage} alt="Поточний скін Minecraft"/><span>{skinLabel || "Мій скін"}</span></div> : <div className="mc-player">
-                    <div className="mc-head"><span className="mc-face"><i/><i/><b/></span></div><div className="mc-body"/><div className="mc-arm mc-arm-left"/><div className="mc-arm mc-arm-right"/><div className="mc-leg mc-leg-left"/><div className="mc-leg mc-leg-right"/>
-                  </div>}
+                  <MinecraftSkinViewer skin={skinImage} className="dashboard-skin-viewer"/>
                   <span className="player-caption">{skinImage ? "CURRENT SKIN" : "SKIN PREVIEW"}</span>
                 </div>
               </div>
@@ -905,7 +936,7 @@ export default function App() {
             <div className="skin-manager">
               <div className="skin-manager-head"><div><span className="eyebrow">ПЕРСОНАЛІЗАЦІЯ</span><h1>Керування скіном</h1><p>Завантаж власний PNG або знайди скін за Minecraft-ніком.</p></div><button className="ghost" onClick={() => setView("dashboard")}><House size={15}/> На головну</button></div>
               <div className="skin-manager-grid">
-                <section className="skin-current"><div className="skin-current-preview">{skinImage ? <img src={skinImage} alt="Поточний скін"/> : <div className="mc-player skin-manager-dummy"><div className="mc-head"><span className="mc-face"><i/><i/><b/></span></div><div className="mc-body"/><div className="mc-arm mc-arm-left"/><div className="mc-arm mc-arm-right"/><div className="mc-leg mc-leg-left"/><div className="mc-leg mc-leg-right"/></div>}</div><b>{skinLabel || (skinImage ? "Поточний скін" : "Стандартний персонаж")}</b><small>{skinImage ? "Збережено локально на цьому ПК" : "Власний скін ще не вибрано"}</small>{skinImage && <button className="ghost" onClick={() => { localStorage.removeItem("offgrid.skin.image"); localStorage.removeItem("offgrid.skin.label"); setSkinImage(""); setSkinLabel(""); setNotice("Повернуто стандартний вигляд."); }}><Trash2 size={14}/> Видалити скін</button>}</section>
+                <section className="skin-current"><div className="skin-current-preview"><MinecraftSkinViewer skin={skinImage} className="manager-skin-viewer"/></div><b>{skinLabel || (skinImage ? "Поточний скін" : "Стандартний персонаж")}</b><small>{skinImage ? "Збережено локально на цьому ПК" : "Власний скін ще не вибрано"}</small>{skinImage && <button className="ghost" onClick={() => { localStorage.removeItem("offgrid.skin.image"); localStorage.removeItem("offgrid.skin.label"); setSkinImage(""); setSkinLabel(""); setNotice("Повернуто стандартний вигляд."); }}><Trash2 size={14}/> Видалити скін</button>}</section>
                 <section className="skin-tools">
                   <div className="skin-tool-block"><h2><Import size={17}/> Завантажити PNG</h2><p>Вибери файл скіна Minecraft. Підтримуються стандартні формати 64×64 та 64×32.</p><label className="play skin-upload"><Import size={15}/> Вибрати PNG<input type="file" accept="image/png,.png" onChange={(e)=>importSkinPng(e.target.files?.[0])}/></label></div>
                   <div className="skin-tool-block"><h2><Search size={17}/> Знайти за ніком</h2><p>Пошук публічного скіна за Minecraft-ніком через mc-heads.net.</p><form className="skin-search-row" onSubmit={(e)=>{e.preventDefault();void searchSkinByNick();}}><input value={skinSearchNick} onChange={(e)=>setSkinSearchNick(e.target.value)} placeholder="Minecraft нікнейм" maxLength={16}/><button className="ghost" type="submit" disabled={skinSearchLoading}>{skinSearchLoading ? "Пошук…" : "Знайти"}</button></form>{skinSearchPreview && <div className="skin-found"><img src={skinSearchPreview} alt="Знайдений скін"/><div><b>Скін знайдено</b><small>{skinSearchNick}</small><button className="play small" onClick={()=>applySkinImage(skinSearchPreview,`Скін ${skinSearchNick}`)}>Застосувати</button></div></div>}</div>

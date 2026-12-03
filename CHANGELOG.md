@@ -113,3 +113,9 @@
 - Added public skin lookup by Minecraft nickname through mc-heads.net, with preview and apply action.
 - Dashboard now displays the selected skin texture; added a dedicated skin manager page.
 - Skin sync is clearly marked as not yet active; CustomSkinLoader multiplayer visibility still requires two-client testing.
+
+
+## 1.4.0
+- Replaced flat skin texture thumbnails with an interactive 3D Minecraft player preview powered by skinview3d.
+- Added mouse/touch drag rotation and zoom in the dashboard and skin manager.
+- Kept the local PNG skin workflow and nickname search.
