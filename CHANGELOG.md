@@ -93,3 +93,10 @@
 - Removed GitHub token/repository settings and all GitHub share-link API calls.
 - Import resolves Modrinth version IDs and verifies downloaded mod files against SHA-1 hashes.
 - Unmatched mods are listed for manual transfer.
+
+
+## 1.3.7
+- Додано налаштування встановлення CustomSkinLoader перед запуском сумісної збірки.
+- Додано підтвердження встановлення; скасування не блокує запуск гри.
+- Додано параметри запиту та автоматичного встановлення моду скінів.
+- Синхронізація скінів між Offline-профілями та власний Skin Service залишаються на етапі перевірки.

@@ -53,6 +53,19 @@ fn save_window_preferences(
 }
 
 #[tauri::command]
+fn save_skin_preferences(
+    app: AppHandle,
+    ask_before_skin_mod: bool,
+    auto_install_skin_mod: bool,
+) -> Result<Settings, String> {
+    let mut settings = store::load_settings(&app);
+    settings.ask_before_skin_mod = ask_before_skin_mod;
+    settings.auto_install_skin_mod = auto_install_skin_mod;
+    store::save_settings(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
 async fn list_game_versions() -> Result<Vec<String>, String> {
     install::list_release_versions().await
 }
@@ -348,6 +361,7 @@ pub fn run() {
             get_settings,
             save_settings,
             save_window_preferences,
+            save_skin_preferences,
             build_share_manifest,
             import_share_manifest,
             read_instance_log,

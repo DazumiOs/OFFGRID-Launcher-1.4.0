@@ -38,6 +38,10 @@ pub struct Settings {
     pub fullscreen: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub ask_before_skin_mod: bool,
+    #[serde(default)]
+    pub auto_install_skin_mod: bool,
 }
 
 fn default_window_width() -> u32 { 940 }
@@ -53,6 +57,8 @@ impl Default for Settings {
             window_height: 620,
             fullscreen: false,
             minimize_to_tray: true,
+            ask_before_skin_mod: true,
+            auto_install_skin_mod: false,
         }
     }
 }

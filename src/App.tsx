@@ -8,14 +8,14 @@ import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus } from "lucide-react";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
-type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean };
+type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
-type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall";
+type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall";
 type MainView = "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
@@ -29,6 +29,9 @@ export default function App() {
   const [windowHeight, setWindowHeight] = useState(620);
   const [fullscreen, setFullscreen] = useState(false);
   const [minimizeToTray, setMinimizeToTray] = useState(true);
+  const [askBeforeSkinMod, setAskBeforeSkinMod] = useState(true);
+  const [autoInstallSkinMod, setAutoInstallSkinMod] = useState(false);
+  const [skinPromptInstanceId, setSkinPromptInstanceId] = useState("");
   const [fov, setFov] = useState(70);
   const [sensitivity, setSensitivity] = useState(0.5);
   const [gameLanguage, setGameLanguage] = useState("en_us");
@@ -148,6 +151,8 @@ export default function App() {
         setWindowHeight(s.window_height ?? 620);
         setFullscreen(s.fullscreen ?? false);
         setMinimizeToTray(s.minimize_to_tray ?? true);
+        setAskBeforeSkinMod(s.ask_before_skin_mod ?? true);
+        setAutoInstallSkinMod(s.auto_install_skin_mod ?? false);
       })
       .catch(() => {});
     refresh().catch((e) => setNotice(String(e)));
@@ -207,21 +212,70 @@ export default function App() {
     }
   };
 
-  const play = async () => {
-    if (!active || isBusy || isRunning) return;
-    if (!(await saveSettings())) return;
-    if (!active.installed && !(await download(active.id))) return;
-    setBusy(active.id);
-    setNotice("Запускаю Minecraft…");
+  const launchSelected = async (installSkinMod: boolean) => {
+    const targetId = skinPromptInstanceId || active?.id;
+    if (!targetId || !active || isBusy || isRunning) return;
+    setModal(null);
+    setBusy(targetId);
     try {
-      await invoke("launch_instance", { id: active.id });
-      setRunning((r) => [...r, active.id]);
+      if (installSkinMod) {
+        setNotice("Встановлюю CustomSkinLoader для цієї збірки…");
+        try {
+          await invoke<string>("install_modrinth_project", { id: targetId, projectId: "customskinloader" });
+          setNotice("CustomSkinLoader встановлено. Запускаю Minecraft…");
+        } catch (e) {
+          setNotice(`Не вдалося встановити CustomSkinLoader: ${String(e)}. Запускаю гру без синхронізації скінів.`);
+        }
+      } else {
+        setNotice("Запускаю Minecraft без додаткового моду скінів…");
+      }
+      await invoke("launch_instance", { id: targetId });
+      setRunning((r) => [...r, targetId]);
       const prefs = await invoke<Settings>("get_settings");
       if (prefs.minimize_to_tray) await getCurrentWindow().hide();
       setNotice("Minecraft запускається…");
     } catch (e) {
       setNotice(String(e));
-    } finally { setBusy(null); }
+    } finally {
+      setBusy(null);
+      setSkinPromptInstanceId("");
+      await refresh(targetId).catch(() => {});
+    }
+  };
+
+  const play = async () => {
+    if (!active || isBusy || isRunning) return;
+    if (!(await saveSettings())) return;
+    if (!active.installed && !(await download(active.id))) return;
+    if (active.loader === "Vanilla") {
+      setNotice("Синхронізація скінів потребує Fabric, Forge або NeoForge.");
+      await launchSelected(false);
+      return;
+    }
+    try {
+      const mods = await invoke<LocalMod[]>("list_instance_mods", { id: active.id });
+      const hasSkinMod = mods.some(m => /customskinloader/i.test(m.filename) && m.enabled);
+      if (hasSkinMod) {
+        setSkinPromptInstanceId(active.id);
+        await launchSelected(false);
+        return;
+      }
+      const prefs = await invoke<Settings>("get_settings");
+      if (prefs.auto_install_skin_mod) {
+        setSkinPromptInstanceId(active.id);
+        await launchSelected(true);
+      } else if (prefs.ask_before_skin_mod) {
+        setSkinPromptInstanceId(active.id);
+        setModal("skinsinstall");
+      } else {
+        setSkinPromptInstanceId(active.id);
+        await launchSelected(false);
+      }
+    } catch (e) {
+      setNotice(`Не вдалося перевірити моди скінів: ${String(e)}`);
+      setSkinPromptInstanceId(active.id);
+      await launchSelected(false);
+    }
   };
 
   const openCreate = async () => {
@@ -678,6 +732,7 @@ export default function App() {
   const closeSettings = async () => {
     if (!(await saveSettings())) return;
     try {
+      await invoke<Settings>("save_skin_preferences", { askBeforeSkinMod, autoInstallSkinMod });
       const updated = await invoke<Settings>("save_window_preferences", {
         width: windowWidth, height: windowHeight, fullscreen, minimizeToTray
       });
@@ -1007,6 +1062,20 @@ export default function App() {
                   <button className="ghost save-game" onClick={saveGameOptions} disabled={!active}>Зберегти налаштування гри</button>
                 </div>
                 
+                <div className="window-settings">
+                  <b>Скіни гравців</b>
+                  <label className="check"><input type="checkbox" checked={askBeforeSkinMod} onChange={(e) => { setAskBeforeSkinMod(e.target.checked); if (e.target.checked) setAutoInstallSkinMod(false); }} /> Запитувати перед встановленням моду</label>
+                  <label className="check"><input type="checkbox" checked={autoInstallSkinMod} onChange={(e) => { setAutoInstallSkinMod(e.target.checked); if (e.target.checked) setAskBeforeSkinMod(false); }} /> Автоматично встановлювати CustomSkinLoader</label>
+                  <small>Якщо обидва параметри вимкнені, OffGrid запускатиме гру без автоматичного встановлення моду. Налаштування застосовуються до кожної збірки окремо.</small>
+                  <button className="ghost" onClick={async () => {
+                    try {
+                      const saved = await invoke<Settings>("save_skin_preferences", { askBeforeSkinMod, autoInstallSkinMod });
+                      setAskBeforeSkinMod(saved.ask_before_skin_mod);
+                      setAutoInstallSkinMod(saved.auto_install_skin_mod);
+                      setNotice("Налаштування скінів збережено.");
+                    } catch (e) { setNotice(String(e)); }
+                  }}>Зберегти параметри скінів</button>
+                </div>
                 <button className="uninstall" onClick={async () => {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
@@ -1020,6 +1089,14 @@ export default function App() {
               </>
             )}
 
+            {modal === "skinsinstall" && active && (
+              <>
+                <div className="modal-head"><h2>Бачити скіни інших гравців?</h2><button className="icon" onClick={() => { setModal(null); void launchSelected(false); }}><X size={18}/></button></div>
+                <p className="lead">Для завантаження користувацьких скінів потрібен додатковий клієнтський мод CustomSkinLoader. Він буде встановлений лише в збірку «{active.name}». Сервер Minecraft змінювати не потрібно.</p>
+                <p className="lead">Підтримка двох Offline-профілів і власного сервісу скінів ще перевіряється. Встановлення моду саме по собі не гарантує, що інші гравці побачать твій локальний скін.</p>
+                <div className="modal-actions"><button className="ghost" onClick={() => void launchSelected(false)}>Скасувати</button><button className="play small" onClick={() => void launchSelected(true)}>ОК, встановити</button></div>
+              </>
+            )}
             {modal === "modpacklink" && (
               <>
                 <div className="modal-head"><h2>Посилання на збірку</h2><button className="icon" onClick={()=>setModal(null)}><X size={18}/></button></div>
