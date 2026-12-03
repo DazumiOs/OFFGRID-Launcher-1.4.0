@@ -333,7 +333,7 @@ export default function App() {
   const applySkinImage = async (image: string, label: string) => {
     try {
       let pngDataUrl = image;
-      if (/^https?:\\/\\//i.test(image)) {
+      if (/^https?:\/\//i.test(image)) {
         const response = await fetch(image);
         if (!response.ok) throw new Error("Не вдалося завантажити знайдений скін.");
         const blob = await response.blob();

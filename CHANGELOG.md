@@ -135,3 +135,7 @@
 - CustomSkinLoader configuration now prioritizes local skin, then the configured OffGrid service, then public providers.
 - Existing OffGrid service configuration is preserved when the local skin is applied before game launch.
 - The LAN service is read-only to connected clients; skins are published from the launcher host.
+
+
+## 1.5.1
+- Fixed an incorrectly escaped URL regular expression in the skin search result downloader that prevented the TypeScript build from parsing.
