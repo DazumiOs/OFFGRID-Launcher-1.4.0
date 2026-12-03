@@ -107,3 +107,9 @@
 - Додано підтвердження встановлення; скасування не блокує запуск гри.
 - Додано параметри запиту та автоматичного встановлення моду скінів.
 - Синхронізація скінів між Offline-профілями та власний Skin Service залишаються на етапі перевірки.
+
+## 1.3.9
+- Added local PNG skin import (64×64 and legacy 64×32) with per-device persistence.
+- Added public skin lookup by Minecraft nickname through mc-heads.net, with preview and apply action.
+- Dashboard now displays the selected skin texture; added a dedicated skin manager page.
+- Skin sync is clearly marked as not yet active; CustomSkinLoader multiplayer visibility still requires two-client testing.

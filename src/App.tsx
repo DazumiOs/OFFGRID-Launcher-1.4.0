@@ -56,6 +56,11 @@ export default function App() {
   const [view, setView] = useState<MainView>("dashboard");
   const [dashboardPacks, setDashboardPacks] = useState<ModpackHit[]>([]);
   const [dashboardPacksLoading, setDashboardPacksLoading] = useState(false);
+  const [skinImage, setSkinImage] = useState(() => localStorage.getItem("offgrid.skin.image") || "");
+  const [skinLabel, setSkinLabel] = useState(() => localStorage.getItem("offgrid.skin.label") || "");
+  const [skinSearchNick, setSkinSearchNick] = useState("");
+  const [skinSearchPreview, setSkinSearchPreview] = useState("");
+  const [skinSearchLoading, setSkinSearchLoading] = useState(false);
   const [modQuery, setModQuery] = useState("");
   const [modResults, setModResults] = useState<ModHit[]>([]);
   const [modLoading, setModLoading] = useState(false);
@@ -278,6 +283,42 @@ export default function App() {
       setSkinPromptInstanceId(active.id);
       await launchSelected(false);
     }
+  };
+
+  const applySkinImage = (image: string, label: string) => {
+    try {
+      localStorage.setItem("offgrid.skin.image", image);
+      localStorage.setItem("offgrid.skin.label", label);
+      setSkinImage(image); setSkinLabel(label);
+      setNotice("Скін збережено локально на цьому комп’ютері.");
+    } catch { setNotice("Не вдалося зберегти скін. PNG завеликий — спробуй зменшити файл."); }
+  };
+
+  const importSkinPng = (file?: File) => {
+    if (!file) return;
+    if (!/\.png$/i.test(file.name) && file.type !== "image/png") { setNotice("Потрібен файл PNG."); return; }
+    if (file.size > 2 * 1024 * 1024) { setNotice("Файл завеликий. Максимальний розмір — 2 МБ."); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = String(reader.result || ""); const image = new Image();
+      image.onload = () => {
+        if (image.width !== 64 || ![64, 32].includes(image.height)) { setNotice("Потрібен PNG 64×64 (сучасний) або 64×32 (класичний) формат."); return; }
+        applySkinImage(data, file.name); setSkinSearchPreview("");
+      };
+      image.onerror = () => setNotice("Не вдалося прочитати PNG."); image.src = data;
+    };
+    reader.onerror = () => setNotice("Не вдалося відкрити файл."); reader.readAsDataURL(file);
+  };
+
+  const searchSkinByNick = async () => {
+    const name = skinSearchNick.trim();
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) { setNotice("Введи коректний Minecraft-нік (до 16 символів)."); return; }
+    setSkinSearchLoading(true);
+    const url = `https://mc-heads.net/skin/${encodeURIComponent(name)}`;
+    const probe = new Image();
+    probe.onload = () => { setSkinSearchPreview(url); setSkinSearchLoading(false); };
+    probe.onerror = () => { setNotice("Не вдалося знайти скін для цього ніку."); setSkinSearchLoading(false); };
+    probe.src = url;
   };
 
   const openCreate = async () => {
@@ -829,15 +870,12 @@ export default function App() {
                   <p>Переглядай свій образ і керуй скіном. Налаштування та завантаження скінів будуть доступні тут.</p>
                   <button className="play skin-manage" onClick={() => setView("skins")}><Palette size={16}/> Налаштувати скін</button>
                 </div>
-                <div className="player-stage" aria-label="Попередній перегляд моделі гравця Minecraft">
+                <div className="player-stage" aria-label="Попередній перегляд скіну гравця">
                   <div className="player-glow"/>
-                  <div className="mc-player">
-                    <div className="mc-head"><span className="mc-face"><i/><i/><b/></span></div>
-                    <div className="mc-body"/>
-                    <div className="mc-arm mc-arm-left"/><div className="mc-arm mc-arm-right"/>
-                    <div className="mc-leg mc-leg-left"/><div className="mc-leg mc-leg-right"/>
-                  </div>
-                  <span className="player-caption">SKIN PREVIEW</span>
+                  {skinImage ? <div className="skin-stage-card"><img src={skinImage} alt="Поточний скін Minecraft"/><span>{skinLabel || "Мій скін"}</span></div> : <div className="mc-player">
+                    <div className="mc-head"><span className="mc-face"><i/><i/><b/></span></div><div className="mc-body"/><div className="mc-arm mc-arm-left"/><div className="mc-arm mc-arm-right"/><div className="mc-leg mc-leg-left"/><div className="mc-leg mc-leg-right"/>
+                  </div>}
+                  <span className="player-caption">{skinImage ? "CURRENT SKIN" : "SKIN PREVIEW"}</span>
                 </div>
               </div>
               <div className="dashboard-shortcuts">
@@ -864,7 +902,17 @@ export default function App() {
               </div>
             </div>
           ) : view === "skins" ? (
-            <div className="skin-placeholder"><span className="skin-placeholder-icon"><UserRound size={30}/></span><span className="eyebrow">ПЕРСОНАЛІЗАЦІЯ</span><h1>Керування скіном</h1><p>Цей розділ стане центром керування твоїм персонажем: завантаження PNG-скіну, пошук за ніком, 3D-перегляд і налаштування синхронізації з іншими гравцями.</p><div className="skin-placeholder-note">Система скінів ще в розробці. Зараз доступний попередній перегляд персонажа на головному екрані.</div><button className="ghost" onClick={() => setView("dashboard")}><House size={15}/> Повернутися на головну</button></div>
+            <div className="skin-manager">
+              <div className="skin-manager-head"><div><span className="eyebrow">ПЕРСОНАЛІЗАЦІЯ</span><h1>Керування скіном</h1><p>Завантаж власний PNG або знайди скін за Minecraft-ніком.</p></div><button className="ghost" onClick={() => setView("dashboard")}><House size={15}/> На головну</button></div>
+              <div className="skin-manager-grid">
+                <section className="skin-current"><div className="skin-current-preview">{skinImage ? <img src={skinImage} alt="Поточний скін"/> : <div className="mc-player skin-manager-dummy"><div className="mc-head"><span className="mc-face"><i/><i/><b/></span></div><div className="mc-body"/><div className="mc-arm mc-arm-left"/><div className="mc-arm mc-arm-right"/><div className="mc-leg mc-leg-left"/><div className="mc-leg mc-leg-right"/></div>}</div><b>{skinLabel || (skinImage ? "Поточний скін" : "Стандартний персонаж")}</b><small>{skinImage ? "Збережено локально на цьому ПК" : "Власний скін ще не вибрано"}</small>{skinImage && <button className="ghost" onClick={() => { localStorage.removeItem("offgrid.skin.image"); localStorage.removeItem("offgrid.skin.label"); setSkinImage(""); setSkinLabel(""); setNotice("Повернуто стандартний вигляд."); }}><Trash2 size={14}/> Видалити скін</button>}</section>
+                <section className="skin-tools">
+                  <div className="skin-tool-block"><h2><Import size={17}/> Завантажити PNG</h2><p>Вибери файл скіна Minecraft. Підтримуються стандартні формати 64×64 та 64×32.</p><label className="play skin-upload"><Import size={15}/> Вибрати PNG<input type="file" accept="image/png,.png" onChange={(e)=>importSkinPng(e.target.files?.[0])}/></label></div>
+                  <div className="skin-tool-block"><h2><Search size={17}/> Знайти за ніком</h2><p>Пошук публічного скіна за Minecraft-ніком через mc-heads.net.</p><form className="skin-search-row" onSubmit={(e)=>{e.preventDefault();void searchSkinByNick();}}><input value={skinSearchNick} onChange={(e)=>setSkinSearchNick(e.target.value)} placeholder="Minecraft нікнейм" maxLength={16}/><button className="ghost" type="submit" disabled={skinSearchLoading}>{skinSearchLoading ? "Пошук…" : "Знайти"}</button></form>{skinSearchPreview && <div className="skin-found"><img src={skinSearchPreview} alt="Знайдений скін"/><div><b>Скін знайдено</b><small>{skinSearchNick}</small><button className="play small" onClick={()=>applySkinImage(skinSearchPreview,`Скін ${skinSearchNick}`)}>Застосувати</button></div></div>}</div>
+                  <div className="skin-tool-block skin-sync-note"><h2><UserRound size={17}/> Скіни інших гравців</h2><p>CustomSkinLoader залишається клієнтською основою. Власний Skin Service та перевірка видимості скінів між Offline-гравцями — наступний етап.</p><span className="skin-status">Синхронізація ще не активована</span></div>
+                </section>
+              </div>
+            </div>
           ) : active && view !== "modpacks" ? (
             <>
               <h1>{active.name}</h1>

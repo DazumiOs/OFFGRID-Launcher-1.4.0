@@ -33,3 +33,7 @@ The encryption key is embedded in the link, so anyone who obtains the complete l
 
 ## Modrinth modpacks (1.3.0)
 Browse Modrinth modpacks, filter by Minecraft version, loader, category, and popularity, then install a selected release directly. Modpack links use the `offgrid://modpack/<project_id>/<version_id>` scheme and open an install preview in OffGrid Launcher when the Windows protocol handler is registered.
+
+
+### Skin manager (1.3.9)
+Local PNG skins are stored in this Windows user profile's WebView storage, not uploaded to an OffGrid account. The manager accepts 64×64 and legacy 64×32 PNG files. Public nickname lookup currently uses mc-heads.net. This is a texture preview, not yet a fully rendered 3D player model. Skin sharing between offline players and a hosted OffGrid Skin Service are not implemented yet.
