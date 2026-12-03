@@ -186,7 +186,7 @@ fn start_skin_http_server(data_dir: std::path::PathBuf) -> Result<(), String> {
                 response = Some(tiny_http::Response::from_string("OffGrid Skin Service OK")
                     .with_header(tiny_http::Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap()));
             }
-            let response = response.unwrap_or_else(|| tiny_http::Response::empty(404));
+            let response = response.unwrap_or_else(|| tiny_http::Response::from_data(Vec::<u8>::new()).with_status_code(404));
             let _ = request.respond(response);
         }
     });

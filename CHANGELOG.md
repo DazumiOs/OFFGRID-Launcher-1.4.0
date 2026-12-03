@@ -143,3 +143,7 @@
 
 ## 1.5.2
 - Declared the missing React state hooks for Skin Service address, root URL, and busy state.
+
+
+## 1.5.3
+- Fixed the Skin Service HTTP fallback response type by returning an empty byte vector with HTTP 404, matching the response body type used by successful routes.
