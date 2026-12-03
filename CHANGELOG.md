@@ -119,3 +119,19 @@
 - Replaced flat skin texture thumbnails with an interactive 3D Minecraft player preview powered by skinview3d.
 - Added mouse/touch drag rotation and zoom in the dashboard and skin manager.
 - Kept the local PNG skin workflow and nickname search.
+
+
+## 1.4.1
+- Added a native command that copies the selected PNG skin into the selected instance's CustomSkinLoader LocalSkin directory.
+- Configures CustomSkinLoader's LocalSkin provider as the first skin source for the instance.
+- The launcher now prepares the selected local skin before starting Minecraft.
+- Nickname-search results are downloaded and stored locally as PNG data before use.
+
+
+## 1.5.0
+- Added an optional LAN OffGrid Skin Service using the CustomSkinAPI R2 format.
+- Added local HTTP endpoints for player profiles and SHA-256-addressed PNG textures.
+- Added publish-current-skin, start-service, and connect-selected-instance controls.
+- CustomSkinLoader configuration now prioritizes local skin, then the configured OffGrid service, then public providers.
+- Existing OffGrid service configuration is preserved when the local skin is applied before game launch.
+- The LAN service is read-only to connected clients; skins are published from the launcher host.
