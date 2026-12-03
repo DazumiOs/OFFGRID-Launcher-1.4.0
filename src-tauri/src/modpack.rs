@@ -128,14 +128,19 @@ pub async fn search_modpacks(
 
     // Search facets are project-level tags. Verify the actual version-level game/loader
     // combinations so the UI never advertises an unsupported combination.
-    let jobs = base.into_iter().map(|mut hit| async move {
-        let versions = fetch_project_versions(&c, &hit.project_id).await.unwrap_or_default();
-        let filtered: Vec<ModpackVersionHit> = versions.into_iter().filter(|v| {
-            (game_version.is_empty() || v.minecraft_version == game_version) &&
-            (loader.is_empty() || v.loader.eq_ignore_ascii_case(&loader))
-        }).collect();
-        hit.available_versions = filtered;
-        hit
+    let jobs = base.into_iter().map(|mut hit| {
+        let client = c.clone();
+        let selected_game_version = game_version.clone();
+        let selected_loader = loader.clone();
+        async move {
+            let versions = fetch_project_versions(&client, &hit.project_id).await.unwrap_or_default();
+            let filtered: Vec<ModpackVersionHit> = versions.into_iter().filter(|v| {
+                (selected_game_version.is_empty() || v.minecraft_version == selected_game_version) &&
+                (selected_loader.is_empty() || v.loader.eq_ignore_ascii_case(&selected_loader))
+            }).collect();
+            hit.available_versions = filtered;
+            hit
+        }
     });
     let mut result = futures::future::join_all(jobs).await;
     result.retain(|hit| !hit.available_versions.is_empty());

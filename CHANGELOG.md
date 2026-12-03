@@ -1,3 +1,6 @@
+## 1.3.6
+- Fixed Rust E0507 move errors in Modrinth catalog version-enrichment tasks by cloning the HTTP client and selected filters per task.
+
 ## 1.3.5
 - Fixed Rust E0308 type mismatch in Modrinth catalog result collection by owning each search hit while enriching it with version metadata.
 
