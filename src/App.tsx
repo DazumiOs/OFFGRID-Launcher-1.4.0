@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus } from "lucide-react";
+import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3 } from "lucide-react";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
@@ -16,7 +16,7 @@ type ModpackDetails = { project_id: string; version_id: string; title: string; v
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
 type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall";
-type MainView = "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks";
+type MainView = "dashboard" | "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
 
@@ -53,7 +53,9 @@ export default function App() {
   const [versions, setVersions] = useState<string[]>([]);
   const [newVersion, setNewVersion] = useState("");
   const [includeSaves, setIncludeSaves] = useState(false);
-  const [view, setView] = useState<MainView>("home");
+  const [view, setView] = useState<MainView>("dashboard");
+  const [dashboardPacks, setDashboardPacks] = useState<ModpackHit[]>([]);
+  const [dashboardPacksLoading, setDashboardPacksLoading] = useState(false);
   const [modQuery, setModQuery] = useState("");
   const [modResults, setModResults] = useState<ModHit[]>([]);
   const [modLoading, setModLoading] = useState(false);
@@ -464,6 +466,18 @@ export default function App() {
     finally { if (token === modpackSearchToken.current) setModpackLoading(false); }
   };
 
+  // Головний екран показує п'ять найпопулярніших модпаків з Modrinth.
+  useEffect(() => {
+    let alive = true;
+    setDashboardPacksLoading(true);
+    invoke<ModpackHit[]>("search_modpacks", {
+      query: "", gameVersion: "", loader: "", category: "", sort: "downloads", offset: 0
+    }).then((items) => { if (alive) setDashboardPacks(items.slice(0, 5)); })
+      .catch((e) => { if (alive) setNotice(`Не вдалося завантажити популярні збірки: ${String(e)}`); })
+      .finally(() => { if (alive) setDashboardPacksLoading(false); });
+    return () => { alive = false; };
+  }, []);
+
   const availableInstallMcVersions = Array.from(new Set(installVersions.map(v => v.minecraft_version))).sort((a,b) => b.localeCompare(a, undefined, { numeric: true }));
   const availableInstallLoaders = Array.from(new Set(installVersions
     .filter(v => !installMcVersion || v.minecraft_version === installMcVersion)
@@ -777,6 +791,10 @@ export default function App() {
 
       <div className="body">
         <aside className="list">
+          <button className={`row add nav-home ${view === "dashboard" ? "on" : ""}`} onClick={() => setView("dashboard")}>
+            <House size={16} /> Головна
+          </button>
+          <div className="sidebar-caption">МОЇ ЗБІРКИ</div>
           {instances.map((item) => (
             <button
               key={item.id}
@@ -798,7 +816,56 @@ export default function App() {
         </aside>
 
         <section className="detail" ref={detailScrollRef}>
-          {active && view !== "modpacks" ? (
+          {view === "dashboard" ? (
+            <div className="dashboard">
+              <div className="dashboard-welcome">
+                <div><span className="eyebrow">OFFGRID LAUNCHER</span><h1>Головна</h1><p>Твій Minecraft — твої правила.</p></div>
+                <div className="dashboard-profile"><span className="profile-dot"/><span>{nick || "Player"}</span></div>
+              </div>
+              <div className="dashboard-hero">
+                <div className="hero-copy">
+                  <span className="eyebrow">ТВІЙ ПЕРСОНАЖ</span>
+                  <h2>{nick || "Player"}</h2>
+                  <p>Переглядай свій образ і керуй скіном. Налаштування та завантаження скінів будуть доступні тут.</p>
+                  <button className="play skin-manage" onClick={() => setView("skins")}><Palette size={16}/> Налаштувати скін</button>
+                </div>
+                <div className="player-stage" aria-label="Попередній перегляд моделі гравця Minecraft">
+                  <div className="player-glow"/>
+                  <div className="mc-player">
+                    <div className="mc-head"><span className="mc-face"><i/><i/><b/></span></div>
+                    <div className="mc-body"/>
+                    <div className="mc-arm mc-arm-left"/><div className="mc-arm mc-arm-right"/>
+                    <div className="mc-leg mc-leg-left"/><div className="mc-leg mc-leg-right"/>
+                  </div>
+                  <span className="player-caption">SKIN PREVIEW</span>
+                </div>
+              </div>
+              <div className="dashboard-shortcuts">
+                <button className="dashboard-shortcut" onClick={() => { setView("modpacks"); setModpackQuery(""); setModpackSort("downloads"); }}>
+                  <span className="shortcut-icon"><Layers3 size={20}/></span><span><b>Готові збірки</b><small>Знайди та встанови модпак</small></span><ChevronRight size={18}/>
+                </button>
+                <button className="dashboard-shortcut" onClick={() => setView("skins")}>
+                  <span className="shortcut-icon"><Palette size={20}/></span><span><b>Керування скіном</b><small>Персоналізація персонажа</small></span><ChevronRight size={18}/>
+                </button>
+                <button className="dashboard-shortcut" onClick={openCreate} disabled={isBusy}>
+                  <span className="shortcut-icon"><Plus size={20}/></span><span><b>Створити збірку</b><small>Нова конфігурація Minecraft</small></span><ChevronRight size={18}/>
+                </button>
+              </div>
+              <div className="dashboard-section-head"><div><span className="eyebrow">MODRINTH</span><h2><Trophy size={19}/> ТОП-5 популярних збірок</h2><p>Найпопулярніші модпаки за кількістю завантажень</p></div><button className="ghost" onClick={() => { setView("modpacks"); setModpackQuery(""); setModpackSort("downloads"); }}>Усі збірки <ChevronRight size={15}/></button></div>
+              <div className="dashboard-top-packs">
+                {dashboardPacks.map((pack, index) => <button className="dashboard-pack" key={pack.project_id} onClick={() => { setView("modpacks"); setModpackQuery(pack.title); }}>
+                  <span className="pack-rank">{index + 1}</span>
+                  {pack.icon_url ? <img src={pack.icon_url} alt=""/> : <span className="pack-fallback"><Blocks size={20}/></span>}
+                  <span className="pack-main"><b>{pack.title}</b><small>{pack.author} · {pack.downloads.toLocaleString("uk-UA")} завантажень</small></span>
+                  <ChevronRight size={17}/>
+                </button>)}
+                {dashboardPacksLoading && <p className="mod-empty">Завантажую популярні збірки з Modrinth…</p>}
+                {!dashboardPacksLoading && !dashboardPacks.length && <p className="mod-empty">Не вдалося отримати список збірок. Перевір підключення до інтернету.</p>}
+              </div>
+            </div>
+          ) : view === "skins" ? (
+            <div className="skin-placeholder"><span className="skin-placeholder-icon"><UserRound size={30}/></span><span className="eyebrow">ПЕРСОНАЛІЗАЦІЯ</span><h1>Керування скіном</h1><p>Цей розділ стане центром керування твоїм персонажем: завантаження PNG-скіну, пошук за ніком, 3D-перегляд і налаштування синхронізації з іншими гравцями.</p><div className="skin-placeholder-note">Система скінів ще в розробці. Зараз доступний попередній перегляд персонажа на головному екрані.</div><button className="ghost" onClick={() => setView("dashboard")}><House size={15}/> Повернутися на головну</button></div>
+          ) : active && view !== "modpacks" ? (
             <>
               <h1>{active.name}</h1>
               <div className="chips">
@@ -890,7 +957,7 @@ export default function App() {
             </>
           ) : String(view) === "modpacks" ? (
             <div className="modrinth modpack-catalog">
-              <div className="modpack-heading"><div><h1>Готові збірки</h1><p className="lead">Знаходь і встановлюй модпаки безпосередньо з Modrinth.</p></div><button className="ghost" onClick={() => setView("home")}>До моїх збірок</button></div>
+              <div className="modpack-heading"><div><h1>Готові збірки</h1><p className="lead">Знаходь і встановлюй модпаки безпосередньо з Modrinth.</p></div><button className="ghost" onClick={() => setView("dashboard")}>На головну</button></div>
               <form className="mod-search modpack-search" onSubmit={(e) => { e.preventDefault(); void searchModpacks(); }}>
                 <input value={modpackQuery} onChange={(e) => setModpackQuery(e.target.value)} placeholder="Пошук збірок за назвою…" />
                 <button className="play small" type="submit" disabled={modpackLoading}><Search size={15}/> Знайти</button>

@@ -1,3 +1,10 @@
+## 1.3.8
+- Added a dedicated Home screen with a navigation button in the sidebar.
+- Added an animated 3D-style player preview using the current offline nickname.
+- Added entry points for skin management and ready-made Modrinth modpacks.
+- Added a Top 5 Modrinth modpack list sorted by downloads.
+- Kept the existing instance management and modpack catalog available from the Home screen.
+
 ## 1.3.6
 - Fixed Rust E0507 move errors in Modrinth catalog version-enrichment tasks by cloning the HTTP client and selected filters per task.
 
