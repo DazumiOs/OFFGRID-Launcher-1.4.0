@@ -1,6 +1,6 @@
 [package]
 name = "offgrid-launcher"
-version = "1.5.3"
+version = "1.5.4"
 description = "OffGrid Launcher for Minecraft"
 authors = ["OffGrid"]
 edition = "2021"
@@ -26,8 +26,6 @@ futures = "0.3"
 sha1 = "0.10"
 md5 = "0.7"
 base64 = "0.22"
-sha2 = "0.10"
-tiny_http = "0.12"
 
 [profile.release]
 opt-level = "s"

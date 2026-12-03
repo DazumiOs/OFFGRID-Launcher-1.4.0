@@ -147,3 +147,10 @@
 
 ## 1.5.3
 - Fixed the Skin Service HTTP fallback response type by returning an empty byte vector with HTTP 404, matching the response body type used by successful routes.
+
+
+## 1.5.4
+- Removed the experimental OffGrid LAN Skin Service and its UI, HTTP server commands, and server-only dependencies.
+- Kept local PNG skin installation and CustomSkinLoader integration.
+- Removed the obsolete OffGridSkinService provider from local CustomSkinLoader configuration.
+- Updated the skin manager note to explain that CustomSkinLoader handles skins from player names without a separate OffGrid server.

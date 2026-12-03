@@ -107,9 +107,6 @@ fn apply_local_skin(app: AppHandle, id: String, nickname: String, png_data_url: 
         serde_json::json!({})
     };
     config["enable"] = serde_json::Value::Bool(true);
-    let existing_offgrid = config["loadlist"].as_array()
-        .and_then(|items| items.iter().find(|entry| entry["name"] == "OffGridSkinService"))
-        .cloned();
     let mut loadlist = vec![
         serde_json::json!({
             "name": "LocalSkin",
@@ -121,7 +118,6 @@ fn apply_local_skin(app: AppHandle, id: String, nickname: String, png_data_url: 
             "elytra": "LocalSkin/elytras/{USERNAME}.png"
         })
     ];
-    if let Some(entry) = existing_offgrid { loadlist.push(entry); }
     loadlist.extend([
         serde_json::json!({ "name": "Mojang", "type": "MojangAPI" }),
         serde_json::json!({ "name": "LittleSkin", "type": "CustomSkinAPI", "root": "https://littleskin.cn/csl/" }),
@@ -138,152 +134,6 @@ fn apply_local_skin(app: AppHandle, id: String, nickname: String, png_data_url: 
     Ok(format!("Локальний скін для {nick} встановлено в збірку «{}».", item.name))
 }
 
-
-static SKIN_SERVICE_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-
-fn local_lan_ip() -> Result<String, String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").map_err(e2s)?;
-    socket.connect("8.8.8.8:80").map_err(e2s)?;
-    let ip = socket.local_addr().map_err(e2s)?.ip();
-    if !ip.is_ipv4() || ip.is_loopback() {
-        return Err("Не вдалося визначити IPv4-адресу локальної мережі.".into());
-    }
-    Ok(ip.to_string())
-}
-
-fn start_skin_http_server(data_dir: std::path::PathBuf) -> Result<(), String> {
-    if SKIN_SERVICE_STARTED.get().is_some() {
-        return Ok(());
-    }
-    let server = tiny_http::Server::http("0.0.0.0:32145")
-        .map_err(|e| format!("Не вдалося запустити Skin Service на порту 32145: {e}"))?;
-    SKIN_SERVICE_STARTED.set(()).map_err(|_| "Skin Service вже запущено.".to_string())?;
-    std::thread::spawn(move || {
-        for request in server.incoming_requests() {
-            let raw = request.url().split('?').next().unwrap_or("/");
-            let path = raw.trim_start_matches('/');
-            let mut response = None;
-            if let Some(name) = path.strip_prefix("csl/").and_then(|p| p.strip_suffix(".json")) {
-                let safe = store::clean_nick(name);
-                if !safe.is_empty() && safe.eq_ignore_ascii_case(name) {
-                    let file = data_dir.join("profiles").join(format!("{safe}.json"));
-                    if let Ok(bytes) = std::fs::read(file) {
-                        response = Some(tiny_http::Response::from_data(bytes)
-                            .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap())
-                            .with_header(tiny_http::Header::from_bytes("Cache-Control", "public, max-age=60").unwrap()));
-                    }
-                }
-            } else if let Some(hash) = path.strip_prefix("csl/textures/") {
-                if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
-                    let file = data_dir.join("textures").join(format!("{hash}.png"));
-                    if let Ok(bytes) = std::fs::read(file) {
-                        response = Some(tiny_http::Response::from_data(bytes)
-                            .with_header(tiny_http::Header::from_bytes("Content-Type", "image/png").unwrap())
-                            .with_header(tiny_http::Header::from_bytes("Cache-Control", "public, max-age=86400, immutable").unwrap()));
-                    }
-                }
-            } else if path == "health" {
-                response = Some(tiny_http::Response::from_string("OffGrid Skin Service OK")
-                    .with_header(tiny_http::Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap()));
-            }
-            let response = response.unwrap_or_else(|| tiny_http::Response::from_data(Vec::<u8>::new()).with_status_code(404));
-            let _ = request.respond(response);
-        }
-    });
-    Ok(())
-}
-
-#[tauri::command]
-fn start_skin_service(app: AppHandle) -> Result<String, String> {
-    let dir = store::data_dir(&app)?.join("offgrid-skin-service");
-    std::fs::create_dir_all(dir.join("profiles")).map_err(e2s)?;
-    std::fs::create_dir_all(dir.join("textures")).map_err(e2s)?;
-    start_skin_http_server(dir)?;
-    let ip = local_lan_ip()?;
-    Ok(format!("http://{ip}:32145/csl/"))
-}
-
-#[tauri::command]
-fn publish_skin_to_service(app: AppHandle, nickname: String, png_data_url: String) -> Result<String, String> {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-    let nick = store::clean_nick(&nickname);
-    if nick.is_empty() {
-        return Err("Некоректний Minecraft-нікнейм.".into());
-    }
-    let encoded = png_data_url.strip_prefix("data:image/png;base64,")
-        .ok_or("Потрібен PNG-файл.")?;
-    if encoded.len() > 3_000_000 {
-        return Err("PNG завеликий (максимум приблизно 2 МБ).".into());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(e2s)?;
-    if bytes.len() < 8 || bytes[..8] != [137, 80, 78, 71, 13, 10, 26, 10] {
-        return Err("Файл не є коректним PNG.".into());
-    }
-    let hash = format!("{:x}", Sha256::digest(&bytes));
-    let dir = store::data_dir(&app)?.join("offgrid-skin-service");
-    std::fs::create_dir_all(dir.join("profiles")).map_err(e2s)?;
-    std::fs::create_dir_all(dir.join("textures")).map_err(e2s)?;
-    std::fs::write(dir.join("textures").join(format!("{hash}.png")), &bytes).map_err(e2s)?;
-    let profile = serde_json::json!({
-        "username": nick,
-        "textures": { "default": hash }
-    });
-    let tmp = dir.join("profiles").join(format!("{nick}.json.tmp"));
-    let dest = dir.join("profiles").join(format!("{nick}.json"));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&profile).map_err(e2s)?).map_err(e2s)?;
-    std::fs::rename(&tmp, &dest).or_else(|_| {
-        std::fs::copy(&tmp, &dest).map(|_| ())
-    }).map_err(e2s)?;
-    let _ = std::fs::remove_file(tmp);
-    Ok(format!("Скін {nick} опубліковано."))
-}
-
-#[tauri::command]
-fn connect_skin_service(app: AppHandle, id: String, service_root: String) -> Result<String, String> {
-    let item = store::find_instance(&app, &id)?;
-    let root = service_root.trim();
-    if !(root.starts_with("http://") || root.starts_with("https://")) || !root.ends_with('/') || root.len() > 256 {
-        return Err("Адреса сервісу має починатися з http:// або https:// та закінчуватися /".into());
-    }
-    if root.contains('@') || root.contains('#') || root.contains('?') {
-        return Err("Некоректна адреса Skin Service.".into());
-    }
-    let game_dir = store::instance_dir(&app, &item)?;
-    let config_dir = game_dir.join("CustomSkinLoader");
-    std::fs::create_dir_all(&config_dir).map_err(e2s)?;
-    let config_path = config_dir.join("CustomSkinLoader.json");
-    let mut config: serde_json::Value = if config_path.is_file() {
-        std::fs::read(&config_path).ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_else(|| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-    config["enable"] = serde_json::Value::Bool(true);
-    config["loadlist"] = serde_json::json!([
-        {
-            "name": "LocalSkin",
-            "type": "Legacy",
-            "checkPNG": false,
-            "skin": "LocalSkin/skins/{USERNAME}.png",
-            "model": "auto",
-            "cape": "LocalSkin/capes/{USERNAME}.png",
-            "elytra": "LocalSkin/elytras/{USERNAME}.png"
-        },
-        { "name": "OffGridSkinService", "type": "CustomSkinAPI", "root": root },
-        { "name": "Mojang", "type": "MojangAPI" },
-        { "name": "LittleSkin", "type": "CustomSkinAPI", "root": "https://littleskin.cn/csl/" },
-        { "name": "BlessingSkin", "type": "CustomSkinAPI", "root": "https://skin.prinzeugen.net/" }
-    ]);
-    let tmp = config_dir.join("CustomSkinLoader.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&config).map_err(e2s)?).map_err(e2s)?;
-    std::fs::rename(&tmp, &config_path).or_else(|_| {
-        std::fs::copy(&tmp, &config_path).map(|_| ())
-    }).map_err(e2s)?;
-    let _ = std::fs::remove_file(tmp);
-    Ok(format!("Збірку «{}» підключено до OffGrid Skin Service.", item.name))
-}
 
 #[tauri::command]
 async fn list_game_versions() -> Result<Vec<String>, String> {
@@ -583,9 +433,6 @@ pub fn run() {
             save_window_preferences,
             save_skin_preferences,
             apply_local_skin,
-            start_skin_service,
-            publish_skin_to_service,
-            connect_skin_service,
             build_share_manifest,
             import_share_manifest,
             read_instance_log,

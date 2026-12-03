@@ -94,9 +94,6 @@ export default function App() {
   const [skinSearchNick, setSkinSearchNick] = useState("");
   const [skinSearchPreview, setSkinSearchPreview] = useState("");
   const [skinSearchLoading, setSkinSearchLoading] = useState(false);
-  const [skinServiceRoot, setSkinServiceRoot] = useState("");
-  const [skinServiceAddress, setSkinServiceAddress] = useState("");
-  const [skinServiceBusy, setSkinServiceBusy] = useState(false);
   const [modQuery, setModQuery] = useState("");
   const [modResults, setModResults] = useState<ModHit[]>([]);
   const [modLoading, setModLoading] = useState(false);
@@ -382,58 +379,6 @@ export default function App() {
     probe.onload = () => { setSkinSearchPreview(url); setSkinSearchLoading(false); };
     probe.onerror = () => { setNotice("Не вдалося знайти скін для цього ніку."); setSkinSearchLoading(false); };
     probe.src = url;
-  };
-
-  const startSkinService = async () => {
-    setSkinServiceBusy(true);
-    try {
-      const address = await invoke<string>("start_skin_service");
-      setSkinServiceAddress(address);
-      setSkinServiceRoot(address);
-      setNotice(`OffGrid Skin Service запущено: ${address}`);
-    } catch (e) {
-      setNotice(`Не вдалося запустити Skin Service: ${String(e)}`);
-    } finally {
-      setSkinServiceBusy(false);
-    }
-  };
-
-  const publishCurrentSkin = async () => {
-    if (!skinImage) {
-      setNotice("Спочатку вибери або знайди власний PNG-скін.");
-      return;
-    }
-    setSkinServiceBusy(true);
-    try {
-      const message = await invoke<string>("publish_skin_to_service", {
-        nickname: nick,
-        pngDataUrl: skinImage,
-      });
-      setNotice(message);
-    } catch (e) {
-      setNotice(`Не вдалося опублікувати скін: ${String(e)}`);
-    } finally {
-      setSkinServiceBusy(false);
-    }
-  };
-
-  const connectSkinServiceToBuild = async () => {
-    if (!active) {
-      setNotice("Спочатку вибери збірку зліва.");
-      return;
-    }
-    setSkinServiceBusy(true);
-    try {
-      const message = await invoke<string>("connect_skin_service", {
-        id: active.id,
-        serviceRoot: skinServiceRoot.trim(),
-      });
-      setNotice(`${message} Перезапусти Minecraft, щоб зміни набрали чинності.`);
-    } catch (e) {
-      setNotice(`Не вдалося підключити Skin Service: ${String(e)}`);
-    } finally {
-      setSkinServiceBusy(false);
-    }
   };
 
   const openCreate = async () => {
@@ -1023,20 +968,10 @@ export default function App() {
                   <div className="skin-tool-block"><h2><Import size={17}/> Завантажити PNG</h2><p>Вибери файл скіна Minecraft. Підтримуються стандартні формати 64×64 та 64×32.</p><label className="play skin-upload"><Import size={15}/> Вибрати PNG<input type="file" accept="image/png,.png" onChange={(e)=>importSkinPng(e.target.files?.[0])}/></label></div>
                   <div className="skin-tool-block"><h2><Search size={17}/> Знайти за ніком</h2><p>Пошук публічного скіна за Minecraft-ніком через mc-heads.net.</p><form className="skin-search-row" onSubmit={(e)=>{e.preventDefault();void searchSkinByNick();}}><input value={skinSearchNick} onChange={(e)=>setSkinSearchNick(e.target.value)} placeholder="Minecraft нікнейм" maxLength={16}/><button className="ghost" type="submit" disabled={skinSearchLoading}>{skinSearchLoading ? "Пошук…" : "Знайти"}</button></form>{skinSearchPreview && <div className="skin-found"><img src={skinSearchPreview} alt="Знайдений скін"/><div><b>Скін знайдено</b><small>{skinSearchNick}</small><button className="play small" onClick={()=>applySkinImage(skinSearchPreview,`Скін ${skinSearchNick}`)}>Застосувати</button></div></div>}</div>
                   <div className="skin-tool-block skin-sync-note">
-                    <h2><UserRound size={17}/> OffGrid Skin Service</h2>
-                    <p>Обмін скінами між комп’ютерами в одній Wi-Fi/LAN мережі. Один гравець запускає сервер і публікує скін, інший підключає адресу до своєї збірки.</p>
-                    <div className="skin-service-actions">
-                      <button className="play small" onClick={() => void startSkinService()} disabled={skinServiceBusy}>{skinServiceBusy ? "Запуск…" : "Запустити сервер"}</button>
-                      <button className="ghost" onClick={() => void publishCurrentSkin()} disabled={skinServiceBusy || !skinImage}>Опублікувати мій скін</button>
-                    </div>
-                    {skinServiceAddress && <div className="skin-service-address"><small>Адреса цього комп’ютера в мережі</small><code>{skinServiceAddress}</code><button className="ghost small" onClick={() => navigator.clipboard?.writeText(skinServiceAddress).then(()=>setNotice("Адресу скопійовано.")).catch(()=>setNotice("Не вдалося скопіювати адресу."))}>Копіювати</button></div>}
-                    <div className="skin-service-connect">
-                      <label htmlFor="skin-service-root">Адреса Skin Service іншого гравця</label>
-                      <input id="skin-service-root" value={skinServiceRoot} onChange={(e)=>setSkinServiceRoot(e.target.value)} placeholder="http://192.168.1.100:32145/csl/"/>
-                      <button className="ghost" onClick={() => void connectSkinServiceToBuild()} disabled={skinServiceBusy || !active}>Підключити до вибраної збірки</button>
-                    </div>
-                    <span className="skin-status">LAN-режим · порт 32145 · без реєстрації</span>
-                    <small className="skin-service-warning">Обидва гравці мають встановити CustomSkinLoader і підключити адресу комп’ютера-хоста. Windows може запитати дозвіл брандмауера для приватної мережі. Не відкривай цей порт у публічний інтернет без додаткового захисту.</small>
+                    <h2><UserRound size={17}/> Скіни інших гравців</h2>
+                    <p>CustomSkinLoader самостійно завантажує доступні скіни за Minecraft-ніками. За результатами тестування Offline-профілів окремий сервер для цього не потрібен.</p>
+                    <span className="skin-status">Працює через CustomSkinLoader</span>
+                  </div>
                   </div>
                 </section>
               </div>
