@@ -405,3 +405,7 @@ body { min-width: 780px; }
 }
 
 
+
+.local-mod-search{display:flex;align-items:center;gap:9px;margin:12px 0;padding:0 12px;min-height:42px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:10px;background:rgba(255,255,255,.035);color:var(--muted,#999)}
+.local-mod-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:inherit;font:inherit;padding:10px 0}
+.local-mod-search input::placeholder{color:var(--muted,#999)}

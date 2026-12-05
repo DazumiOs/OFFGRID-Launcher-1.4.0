@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.5.6
+
+- Added instant search to the installed-mod list in each build.
+- Disabled mods are now moved into the build's `disabled-mods` folder and can be re-enabled from the launcher.
+- Existing enable/disable and delete controls remain available.
+
 ## 1.3.8
 - Added a dedicated Home screen with a navigation button in the sidebar.
 - Added an animated 3D-style player preview using the current offline nickname.
