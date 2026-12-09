@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.6.0
+
+- Added manual Modrinth update checking for mods installed through the Modrinth integration.
+- New installs now record their Modrinth version IDs for future update comparisons.
+- Required dependencies continue to be resolved and installed automatically during Modrinth installs.
+
 # OffGrid Launcher 1.5.9
 
 - Fixed Modrinth mod and shader result lists expanding over the search and tab controls after repeated “Load more” actions.

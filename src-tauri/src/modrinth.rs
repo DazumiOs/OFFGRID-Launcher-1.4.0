@@ -142,7 +142,7 @@ async fn install_version(
     let vid = version["id"].as_str().ok_or("Версія моду не має ID")?.to_string();
     if done.contains(&vid) { return Ok(0); }
     if done.len() >= MAX_DEPENDENCIES { return Err("У цього моду надто багато залежностей (ліміт 128).".into()); }
-    done.insert(vid);
+    done.insert(vid.clone());
     let mut count = 0;
     if let Some(deps) = version["dependencies"].as_array() {
         for dep in deps {
