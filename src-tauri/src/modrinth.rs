@@ -211,17 +211,33 @@ pub async fn install_modrinth_project(app: AppHandle, id: String, project_id: St
 #[tauri::command]
 pub fn list_instance_mods(app: AppHandle, id: String) -> Result<Vec<LocalMod>, String> {
     let item = find_instance(&app, &id)?;
-    let dir = instance_dir(&app, &item)?.join("mods");
-    fs::create_dir_all(&dir).map_err(e2s)?;
-    let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(e2s)? {
+    let root = instance_dir(&app, &item)?;
+    let mods_dir = root.join("mods");
+    let disabled_dir = root.join("disabled-mods");
+    fs::create_dir_all(&mods_dir).map_err(e2s)?;
+    fs::create_dir_all(&disabled_dir).map_err(e2s)?;
+    // Migrate legacy *.jar.disabled files from older OffGrid releases.
+    for entry in fs::read_dir(&mods_dir).map_err(e2s)? {
         let entry = entry.map_err(e2s)?;
         if !entry.file_type().map_err(e2s)?.is_file() { continue; }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || !(name.to_ascii_lowercase().ends_with(".jar") || name.to_ascii_lowercase().ends_with(".jar.disabled")) { continue; }
-        let enabled = name.to_ascii_lowercase().ends_with(".jar");
-        let size = entry.metadata().map_err(e2s)?.len();
-        out.push(LocalMod { filename: name, enabled, size });
+        if let Some(original) = name.strip_suffix(".jar.disabled") {
+            let target_name = format!("{original}.jar");
+            let target = disabled_dir.join(&target_name);
+            if !target.exists() { fs::rename(entry.path(), target).map_err(e2s)?; }
+        }
+    }
+    let mut out = Vec::new();
+    for (dir, enabled) in [(&mods_dir, true), (&disabled_dir, false)] {
+        if !dir.exists() { continue; }
+        for entry in fs::read_dir(dir).map_err(e2s)? {
+            let entry = entry.map_err(e2s)?;
+            if !entry.file_type().map_err(e2s)?.is_file() { continue; }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".jar") { continue; }
+            let size = entry.metadata().map_err(e2s)?.len();
+            out.push(LocalMod { filename: name, enabled, size });
+        }
     }
     out.sort_by(|a,b| a.filename.to_lowercase().cmp(&b.filename.to_lowercase()));
     Ok(out)
@@ -229,24 +245,27 @@ pub fn list_instance_mods(app: AppHandle, id: String) -> Result<Vec<LocalMod>, S
 
 fn checked_mod_path(app: &AppHandle, id: &str, filename: &str) -> Result<std::path::PathBuf, String> {
     if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename.contains("..")
-        || !(filename.to_ascii_lowercase().ends_with(".jar") || filename.to_ascii_lowercase().ends_with(".jar.disabled")) {
+        || !filename.to_ascii_lowercase().ends_with(".jar") {
         return Err("Некоректна назва файлу моду.".into());
     }
     let item = find_instance(app, id)?;
-    Ok(instance_dir(app, &item)?.join("mods").join(filename))
+    let root = instance_dir(app, &item)?;
+    let enabled = root.join("mods").join(filename);
+    let disabled = root.join("disabled-mods").join(filename);
+    if enabled.is_file() { Ok(enabled) }
+    else if disabled.is_file() { Ok(disabled) }
+    else { Ok(enabled) }
 }
 
 #[tauri::command]
 pub fn set_mod_enabled(app: AppHandle, id: String, filename: String, enabled: bool) -> Result<(), String> {
     let source = checked_mod_path(&app, &id, &filename)?;
     if !source.is_file() { return Err("Файл моду не знайдено.".into()); }
-    let target_name = if enabled {
-        filename.strip_suffix(".disabled").ok_or("Мод уже увімкнений.")?.to_string()
-    } else {
-        if !filename.to_ascii_lowercase().ends_with(".jar") { return Err("Мод уже вимкнений.".into()); }
-        format!("{filename}.disabled")
-    };
-    let target = source.parent().ok_or("Некоректна папка модів")?.join(target_name);
+    let item = find_instance(&app, &id)?;
+    let root = instance_dir(&app, &item)?;
+    let target_dir = if enabled { root.join("mods") } else { root.join("disabled-mods") };
+    fs::create_dir_all(&target_dir).map_err(e2s)?;
+    let target = target_dir.join(&filename);
     if target.exists() { return Err("Файл з такою назвою вже існує.".into()); }
     fs::rename(source, target).map_err(e2s)
 }
@@ -256,11 +275,12 @@ pub fn remove_instance_mod(app: AppHandle, id: String, filename: String) -> Resu
     let path = checked_mod_path(&app, &id, &filename)?;
     if !path.is_file() { return Err("Файл моду не знайдено.".into()); }
     fs::remove_file(&path).map_err(e2s)?;
-    let mods_dir = path.parent().ok_or("Некоректна папка модів")?;
-    let mut manifest = read_manifest(mods_dir);
+    let item = find_instance(&app, &id)?;
+    let mods_dir = instance_dir(&app, &item)?.join("mods");
+    let mut manifest = read_manifest(&mods_dir);
     let normalized = filename.strip_suffix(".disabled").unwrap_or(&filename);
     manifest.retain(|_, names| { names.retain(|n| n != normalized); !names.is_empty() });
-    write_manifest(mods_dir, &manifest)
+    write_manifest(&mods_dir, &manifest)
 }
 
 
@@ -268,15 +288,17 @@ pub fn remove_instance_mod(app: AppHandle, id: String, filename: String) -> Resu
 pub async fn remove_modrinth_project(app: AppHandle, id: String, project_id: String) -> Result<(), String> {
     if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
     let item = find_instance(&app, &id)?;
-    let mods_dir = instance_dir(&app, &item)?.join("mods");
+    let instance_root = instance_dir(&app, &item)?;
+    let mods_dir = instance_root.join("mods");
+    let disabled_dir = instance_root.join("disabled-mods");
     let mut manifest = read_manifest(&mods_dir);
     if let Some(names) = manifest.remove(&project_id) {
         let still_used: HashSet<String> = manifest.values().flatten().cloned().collect();
         for name in names {
             safe_filename(&name)?;
             if !still_used.contains(&name) {
-                for candidate in [&name, &format!("{name}.disabled")] {
-                    let path = mods_dir.join(candidate);
+                for dir in [&mods_dir, &disabled_dir] {
+                    let path = dir.join(&name);
                     if path.is_file() { fs::remove_file(path).map_err(e2s)?; }
                 }
             }

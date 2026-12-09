@@ -5,7 +5,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3 } from "lucide-react";
+import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3, Upload } from "lucide-react";
 import { SkinViewer } from "skinview3d";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
@@ -16,7 +16,7 @@ type ModpackHit = { project_id: string; slug: string; title: string; description
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
-type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall";
+type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
 type MainView = "dashboard" | "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
@@ -31,8 +31,8 @@ function MinecraftSkinViewer({ skin, className = "" }: { skin: string; className
     host.replaceChildren(canvas);
     const viewer = new SkinViewer({
       canvas,
-      width: Math.max(220, host.clientWidth || 260),
-      height: Math.max(250, host.clientHeight || 300),
+      width: Math.max(className.includes("sidebar") ? 150 : 220, host.clientWidth || 260),
+      height: Math.max(className.includes("sidebar") ? 170 : 250, host.clientHeight || 300),
       skin: skin || "https://mc-heads.net/skin/Steve",
     });
     viewer.controls.enableRotate = true;
@@ -40,7 +40,7 @@ function MinecraftSkinViewer({ skin, className = "" }: { skin: string; className
     viewer.controls.enablePan = false;
     const resize = () => {
       if (!host.isConnected) return;
-      viewer.setSize(Math.max(220, host.clientWidth || 260), Math.max(250, host.clientHeight || 300));
+      viewer.setSize(Math.max(className.includes("sidebar") ? 150 : 220, host.clientWidth || 260), Math.max(className.includes("sidebar") ? 170 : 250, host.clientHeight || 300));
     };
     const observer = new ResizeObserver(resize);
     observer.observe(host);
@@ -91,6 +91,7 @@ export default function App() {
   const [dashboardPacksLoading, setDashboardPacksLoading] = useState(false);
   const [skinImage, setSkinImage] = useState(() => localStorage.getItem("offgrid.skin.image") || "");
   const [skinLabel, setSkinLabel] = useState(() => localStorage.getItem("offgrid.skin.label") || "");
+  const [skinSystemEnabled, setSkinSystemEnabled] = useState(() => localStorage.getItem("offgrid.skin.enabled") !== "false");
   const [skinSearchNick, setSkinSearchNick] = useState("");
   const [skinSearchPreview, setSkinSearchPreview] = useState("");
   const [skinSearchLoading, setSkinSearchLoading] = useState(false);
@@ -100,6 +101,8 @@ export default function App() {
   const [modSort, setModSort] = useState("relevance");
   const [modOffset, setModOffset] = useState(0);
   const [localMods, setLocalMods] = useState<LocalMod[]>([]);
+  const [localModQuery, setLocalModQuery] = useState("");
+  const [localModFilter, setLocalModFilter] = useState("all");
   const [shaderQuery, setShaderQuery] = useState("");
   const [shaderResults, setShaderResults] = useState<ModHit[]>([]);
   const [shaderSort, setShaderSort] = useState("relevance");
@@ -130,6 +133,14 @@ export default function App() {
   const modResultsScrollRef = useRef<HTMLDivElement | null>(null);
 
   const active = useMemo(() => instances.find((x) => x.id === selected) ?? instances[0], [instances, selected]);
+  const filteredLocalMods = useMemo(() => {
+    const q = localModQuery.trim().toLocaleLowerCase();
+    return localMods.filter((mod) => {
+      const matchesQuery = !q || mod.filename.toLocaleLowerCase().includes(q);
+      const matchesFilter = localModFilter === "all" || (localModFilter === "enabled" ? mod.enabled : !mod.enabled);
+      return matchesQuery && matchesFilter;
+    });
+  }, [localMods, localModQuery, localModFilter]);
   const isRunning = !!active && running.includes(active.id);
 
   useEffect(() => {
@@ -139,6 +150,8 @@ export default function App() {
     setModLoading(false);
     setModOffset(0);
     setLocalMods([]);
+    setLocalModQuery("");
+    setLocalModFilter("all");
     shaderSearchToken.current += 1;
     setShaderResults([]);
     setShaderQuery("");
@@ -269,7 +282,7 @@ export default function App() {
       } else {
         setNotice("Запускаю Minecraft без додаткового моду скінів…");
       }
-      if (skinImage) {
+      if (skinSystemEnabled && skinImage) {
         try {
           const skinResult = await invoke<string>("apply_local_skin", {
             id: targetId,
@@ -299,6 +312,11 @@ export default function App() {
     if (!active || isBusy || isRunning) return;
     if (!(await saveSettings())) return;
     if (!active.installed && !(await download(active.id))) return;
+    if (!skinSystemEnabled) {
+      setSkinPromptInstanceId(active.id);
+      await launchSelected(false);
+      return;
+    }
     if (active.loader === "Vanilla") {
       setNotice("Синхронізація скінів потребує Fabric, Forge або NeoForge.");
       await launchSelected(false);
@@ -875,14 +893,8 @@ export default function App() {
           OffGrid
         </div>
         <div className="top-actions">
-          <button className="ghost tray-button" onClick={() => void minimizeToSystemTray()} title="Згорнути OffGrid у системний трей">
-            <Minus size={16} /> У трей
-          </button>
-          <button className="ghost" onClick={() => setModal("linkimport")} disabled={isBusy}>
-            <Share2 size={16} /> За посиланням
-          </button>
-          <button className="ghost" onClick={pickImport} disabled={isBusy}>
-            <Import size={16} /> Імпорт ZIP
+          <button className="icon tray-button" onClick={() => void minimizeToSystemTray()} title="Згорнути у трей" aria-label="Згорнути у трей">
+            <Minus size={18} />
           </button>
           <button className="icon" title="Налаштування" onClick={() => void openSettings()}>
             <Cog size={18} />
@@ -914,6 +926,15 @@ export default function App() {
           <button className={`row add ${view === "modpacks" ? "on" : ""}`} onClick={() => { setView("modpacks"); void searchModpacks(); }} disabled={isBusy}>
             <Blocks size={16} /> Збірки Modrinth
           </button>
+          <button className="row add" onClick={() => setModal("importchoice")} disabled={isBusy}>
+            <Import size={16} /> Імпортувати збірку
+          </button>
+          {(view !== "dashboard" || modal === "settings") && <div className="sidebar-skin-card">
+            <div className="sidebar-skin-preview"><MinecraftSkinViewer skin={skinSystemEnabled ? skinImage : ""} className="sidebar-skin-viewer"/></div>
+            <b className="sidebar-skin-name">{nick || "Player"}</b>
+            <button className="ghost sidebar-skin-edit" onClick={() => setView("skins")}><Palette size={14}/> Налаштувати скін</button>
+            <label className="sidebar-skin-toggle"><span>Система скінів OffGrid</span><input type="checkbox" checked={skinSystemEnabled} onChange={(e) => { const enabled=e.target.checked; setSkinSystemEnabled(enabled); localStorage.setItem("offgrid.skin.enabled",String(enabled)); }}/></label>
+          </div>}
         </aside>
 
         <section className="detail" ref={detailScrollRef}>
@@ -932,8 +953,8 @@ export default function App() {
                 </div>
                 <div className="player-stage" aria-label="Попередній перегляд скіну гравця">
                   <div className="player-glow"/>
-                  <MinecraftSkinViewer skin={skinImage} className="dashboard-skin-viewer"/>
-                  <span className="player-caption">{skinImage ? "CURRENT SKIN" : "SKIN PREVIEW"}</span>
+                  <MinecraftSkinViewer skin={skinSystemEnabled ? skinImage : ""} className="dashboard-skin-viewer"/>
+                  <span className="player-caption">{skinSystemEnabled && skinImage ? "CURRENT SKIN" : "SKIN PREVIEW"}</span>
                 </div>
               </div>
               <div className="dashboard-shortcuts">
@@ -1056,13 +1077,18 @@ export default function App() {
                   <button className="icon remove-mod" title="Видалити" onClick={() => void deleteShader(shader)}><X size={17}/></button>
                 </div>) : <p className="mod-empty">У цій збірці поки немає шейдерпаків.</p>}
               </div> : <div className="local-mods">
-                <div className="local-mods-head"><b>Моди цієї збірки</b><div className="row-actions"><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Перенести моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
-                {localMods.length ? localMods.map((mod) => <div className="mod-card" key={mod.filename}>
+                <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
+                <div className="local-mod-toolbar">
+                  <div className="local-mod-search"><Search size={17}/><input value={localModQuery} onChange={(e) => setLocalModQuery(e.target.value)} placeholder="Пошук встановлених модів..." aria-label="Пошук встановлених модів"/></div>
+                  <select value={localModFilter} onChange={(e) => setLocalModFilter(e.target.value)} aria-label="Фільтр модів"><option value="all">Усі моди</option><option value="enabled">Увімкнені</option><option value="disabled">Вимкнені</option></select>
+                </div>
+                <div className="local-mod-results-count">Знайдено: {filteredLocalMods.length} з {localMods.length}</div>
+                {filteredLocalMods.length ? filteredLocalMods.map((mod) => <div className="mod-card" key={mod.filename}>
                   <div className="mod-icon"><Blocks size={19}/></div>
                   <div className="mod-info"><b>{mod.filename}</b><small>{mod.enabled ? "Увімкнений" : "Вимкнений"} · {(mod.size / 1024 / 1024).toFixed(1)} MB</small></div>
                   <button className={`switch ${mod.enabled ? "on" : ""}`} role="switch" aria-checked={mod.enabled} title={mod.enabled ? "Вимкнути мод" : "Увімкнути мод"} onClick={() => void toggleLocalMod(mod)}><span /></button>
                   <button className="icon remove-mod" title="Видалити" onClick={() => void deleteLocalMod(mod)}><X size={17}/></button>
-                </div>) : <p className="mod-empty">У цій збірці поки немає файлів модів.</p>}
+                </div>) : <p className="mod-empty">{localMods.length ? "За цим запитом модів не знайдено." : "У цій збірці поки немає файлів модів."}</p>}
               </div>}
             </>
           ) : String(view) === "modpacks" ? (
@@ -1257,7 +1283,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.3.2 · локальний профіль (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.5.7 · локальний профіль (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово
@@ -1328,6 +1354,16 @@ export default function App() {
                 </div>
                 <p className="lead">Скопіюй отримані файли до папки <b>mods</b> цієї збірки. Після цього можна запускати гру.</p>
                 <div className="modal-actions"><button className="ghost" onClick={() => setModal(null)}>Закрити</button><button className="play small" onClick={() => invoke("open_instance_folder", { id: missingModsInstanceId, kind: "mods" }).catch((e) => setNotice(String(e)))}><FolderOpen size={15}/> Відкрити папку модів</button></div>
+              </>
+            )}
+            {modal === "importchoice" && (
+              <>
+                <div className="modal-head"><h2>Імпортувати збірку</h2><button className="icon" onClick={() => setModal(null)}><X size={18}/></button></div>
+                <p className="lead">Вибери спосіб імпорту збірки в OffGrid.</p>
+                <div className="import-choice-grid">
+                  <button className="import-choice" onClick={() => { setModal(null); void pickImport(); }}><Upload size={22}/><b>Імпорт ZIP</b><small>Відкрити архів збірки з комп'ютера</small></button>
+                  <button className="import-choice" onClick={() => { setModal("linkimport"); setShareImportUrl(""); }}><Share2 size={22}/><b>За посиланням</b><small>Імпортувати збірку через OffGrid-посилання</small></button>
+                </div>
               </>
             )}
             {modal === "linkimport" && (

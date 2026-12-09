@@ -1,3 +1,12 @@
+# OffGrid Launcher 1.5.7
+
+- Added search and status filtering to the installed-mods tab.
+- Moved build imports into the left navigation with ZIP/link choice.
+- Added compact skin preview and OffGrid skin-system toggle to the sidebar (hidden only on dashboard).
+- Simplified top actions to tray minimize and settings.
+- Expanded workspace and catalog/list areas to use available window width.
+- Disabled mods are stored in the instance `disabled-mods` directory.
+
 # OffGrid Launcher 1.5.6
 
 - Added instant search to the installed-mod list in each build.
