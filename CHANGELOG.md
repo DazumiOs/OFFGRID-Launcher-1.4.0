@@ -1,3 +1,8 @@
+# OffGrid Launcher 1.5.9
+
+- Fixed Modrinth mod and shader result lists expanding over the search and tab controls after repeated “Load more” actions.
+- Preserved a maximized native window when closing launcher settings.
+
 # OffGrid Launcher 1.5.8
 
 - Mod and shader browsing results now expand to use the available vertical workspace.

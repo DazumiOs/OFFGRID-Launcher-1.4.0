@@ -514,3 +514,31 @@ body { min-width: 780px; }
     grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   }
 }
+
+
+/* OffGrid 1.5.9: keep catalog chrome fixed and scroll only the result grid.
+   A zero flex-basis prevents appended pages from increasing the grid's layout height. */
+.detail:has(.mod-results) > .modrinth {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.detail:has(.mod-results) > .modrinth > .mod-search {
+  flex: 0 0 auto;
+  min-height: 40px;
+}
+.detail:has(.mod-results) > .modrinth > .mod-results {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+}
+.detail:has(.mod-results) > .modrinth > .load-more {
+  flex: 0 0 auto;
+  position: static;
+  margin: 10px auto 0;
+}

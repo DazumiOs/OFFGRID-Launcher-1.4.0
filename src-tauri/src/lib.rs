@@ -44,8 +44,11 @@ fn save_window_preferences(
     settings.minimize_to_tray = minimize_to_tray;
     store::save_settings(&app, &settings)?;
     if let Some(window) = app.get_webview_window("main") {
+        // Preserve the user's native maximized state. Applying the saved normal
+        // window dimensions while maximized would unexpectedly restore a small window.
+        let was_maximized = window.is_maximized().unwrap_or(false);
         window.set_fullscreen(fullscreen).map_err(e2s)?;
-        if !fullscreen {
+        if !fullscreen && !was_maximized {
             window.set_size(tauri::LogicalSize::new(settings.window_width as f64, settings.window_height as f64)).map_err(e2s)?;
         }
     }
