@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.5.8
+
+- Mod and shader browsing results now expand to use the available vertical workspace.
+- Modpack catalog results now use the remaining window height with internal scrolling.
+- Increased the sidebar skin preview height for a larger character display.
+
 # OffGrid Launcher 1.5.7
 
 - Added search and status filtering to the installed-mods tab.

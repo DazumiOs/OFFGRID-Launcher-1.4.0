@@ -449,3 +449,68 @@ body { min-width: 780px; }
   .detail { padding:22px; }
   .sidebar-skin-preview, .sidebar-skin-preview .sidebar-skin-viewer { height:140px; min-height:140px; }
 }
+
+
+/* OffGrid 1.5.8 — fill the available vertical workspace in browsing views */
+.detail:has(.mod-results),
+.detail:has(.modpack-results) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+.detail:has(.mod-results) > .modrinth,
+.detail:has(.modpack-results) > .modrinth {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+.detail:has(.mod-results) .mod-search,
+.detail:has(.modpack-results) .modpack-heading,
+.detail:has(.modpack-results) .modpack-search,
+.detail:has(.modpack-results) .modpack-filters,
+.detail:has(.modpack-results) .modpack-filter-actions {
+  flex: 0 0 auto;
+}
+.detail:has(.mod-results) .mod-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  align-content: start;
+  grid-auto-rows: minmax(82px, auto);
+  padding-bottom: 4px;
+}
+.detail:has(.modpack-results) .modpack-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  grid-auto-rows: minmax(112px, auto);
+  padding: 2px 4px 8px 0;
+}
+.detail:has(.modpack-results) .load-more {
+  flex: 0 0 auto;
+}
+.sidebar-skin-preview,
+.sidebar-skin-preview .sidebar-skin-viewer {
+  height: 208px;
+  min-height: 208px;
+}
+.sidebar-skin-card {
+  padding: 13px 10px 11px;
+  gap: 9px;
+}
+@media (max-height: 800px) {
+  .sidebar-skin-preview,
+  .sidebar-skin-preview .sidebar-skin-viewer {
+    height: 158px;
+    min-height: 158px;
+  }
+}
+@media (min-width: 1400px) {
+  .detail:has(.mod-results) .mod-results {
+    grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  }
+}
