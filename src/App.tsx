@@ -124,12 +124,14 @@ export default function App() {
   const [shaderOffset, setShaderOffset] = useState(0);
   const [shaderLoading, setShaderLoading] = useState(false);
   const [localShaders, setLocalShaders] = useState<LocalMod[]>([]);
+  const [localShaderQuery, setLocalShaderQuery] = useState("");
   const [resourceQuery, setResourceQuery] = useState("");
   const [resourceResults, setResourceResults] = useState<ModHit[]>([]);
   const [resourceSort, setResourceSort] = useState("relevance");
   const [resourceOffset, setResourceOffset] = useState(0);
   const [resourceLoading, setResourceLoading] = useState(false);
   const [localResourcepacks, setLocalResourcepacks] = useState<LocalMod[]>([]);
+  const [localResourcepackQuery, setLocalResourcepackQuery] = useState("");
   const [instanceQuery, setInstanceQuery] = useState("");
   const [instanceSort, setInstanceSort] = useState("recent");
   const [recentBuildIds, setRecentBuildIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("offgrid.recent-builds") || "[]"); } catch { return []; } });
@@ -171,6 +173,14 @@ export default function App() {
       return matchesQuery && matchesFilter;
     });
   }, [localMods, localModQuery, localModFilter]);
+  const filteredLocalShaders = useMemo(() => {
+    const q = localShaderQuery.trim().toLocaleLowerCase();
+    return localShaders.filter(item => !q || item.filename.toLocaleLowerCase().includes(q));
+  }, [localShaders, localShaderQuery]);
+  const filteredLocalResourcepacks = useMemo(() => {
+    const q = localResourcepackQuery.trim().toLocaleLowerCase();
+    return localResourcepacks.filter(item => !q || item.filename.toLocaleLowerCase().includes(q));
+  }, [localResourcepacks, localResourcepackQuery]);
   const isRunning = !!active && running.includes(active.id);
 
   useEffect(() => {
@@ -187,6 +197,8 @@ export default function App() {
     setShaderQuery("");
     setShaderOffset(0);
     setLocalShaders([]);
+    setLocalShaderQuery("");
+    setLocalResourcepackQuery("");
   }, [active?.id]);
   const isBusy = busy !== null;
   const openModpackLink = useCallback(async (raw: string) => {
@@ -1251,13 +1263,14 @@ export default function App() {
                 <button className="ghost load-more" onClick={() => void searchShaders(true)} disabled={shaderLoading || shaderResults.length < 30}>Завантажити ще</button>
                 <p className="lead shader-note">Шейдерпаки зберігаються у shaderpacks. Для їх запуску потрібен сумісний Iris або OptiFine; сам лаунчер не встановлює shader loader автоматично.</p>
               </div> : view === "shaderpacks" ? <div className="local-mods">
-                <div className="local-mods-head"><b>Шейдерпаки цієї збірки</b><button className="ghost" onClick={() => openFolder("shaderpacks")}><FolderOpen size={15}/> Відкрити папку</button></div>
-                {localShaders.length ? localShaders.map((shader) => <div className="mod-card" key={shader.filename}>
+                <div className="local-mods-head"><b>Шейдерпаки цієї збірки ({localShaders.length})</b><button className="ghost" onClick={() => openFolder("shaderpacks")}><FolderOpen size={15}/> Відкрити папку</button></div>
+                <div className="local-mod-search"><Search size={17}/><input value={localShaderQuery} onChange={e => setLocalShaderQuery(e.target.value)} placeholder="Пошук встановлених шейдерів…" aria-label="Пошук встановлених шейдерів"/></div>
+                {filteredLocalShaders.length ? filteredLocalShaders.map((shader) => <div className="mod-card" key={shader.filename}>
                   <div className="mod-icon"><Blocks size={19}/></div>
                   <div className="mod-info"><b>{shader.filename}</b><small>{shader.enabled ? "Увімкнений" : "Вимкнений"} · {(shader.size / 1024 / 1024).toFixed(1)} MB</small></div>
                   <button className={`switch ${shader.enabled ? "on" : ""}`} role="switch" aria-checked={shader.enabled} title={shader.enabled ? "Вимкнути шейдерпак" : "Увімкнути шейдерпак"} onClick={() => void toggleShader(shader)}><span /></button>
                   <button className="icon remove-mod" title="Видалити" onClick={() => void deleteShader(shader)}><X size={17}/></button>
-                </div>) : <p className="mod-empty">У цій збірці поки немає шейдерпаків.</p>}
+                </div>) : <p className="mod-empty">{localShaders.length ? "За цим запитом шейдерів не знайдено." : "У цій збірці поки немає шейдерпаків."}</p>}
               </div> : view === "resourcepacks" ? <div className="modrinth">
                 <form className="mod-search" onSubmit={(e) => { e.preventDefault(); void searchResourcepacks(); }}>
                   <input value={resourceQuery} onChange={e => setResourceQuery(e.target.value)} placeholder="Пошук ресурспаків на Modrinth…" />
@@ -1266,7 +1279,7 @@ export default function App() {
                 </form>
                 <div className="mod-results">{resourceResults.map(item => <div className="mod-card" key={item.project_id}>{item.icon_url ? <img src={item.icon_url} alt=""/> : <div className="mod-icon"><Layers3 size={20}/></div>}<div className="mod-info"><b>{item.title}</b><span>{item.description}</span><small>{item.author} · {item.downloads.toLocaleString("uk-UA")} завантажень</small></div>{item.installed ? <button className="icon remove-mod" title="Видалити" onClick={() => void removeResourcepackModrinth(item.project_id)}><X size={18}/></button> : <button className="icon install-mod" title="Встановити" onClick={() => void installResourcepack(item.project_id)}><Download size={17}/></button>}</div>)}{!resourceResults.length && !resourceLoading && <p className="mod-empty">Ресурспаків не знайдено.</p>}{resourceLoading && <p className="mod-empty">Завантаження каталогу…</p>}</div>
                 <button className="ghost load-more" onClick={() => void searchResourcepacks(true)} disabled={resourceLoading || resourceResults.length < 30}>Завантажити ще</button>
-              </div> : view === "resourcepacks-installed" ? <div className="local-mods"><div className="local-mods-head"><b>Ресурспаки цієї збірки ({localResourcepacks.length})</b><button className="ghost" onClick={() => openFolder("resourcepacks")}><FolderOpen size={15}/> Відкрити папку</button></div>{localResourcepacks.length ? localResourcepacks.map(item => <div className="mod-card" key={item.filename}><div className="mod-icon"><Layers3 size={19}/></div><div className="mod-info"><b>{item.filename}</b><small>{item.enabled ? "Увімкнений" : "Вимкнений"} · {(item.size / 1024 / 1024).toFixed(1)} MB</small></div><button className={`switch ${item.enabled ? "on" : ""}`} role="switch" aria-checked={item.enabled} onClick={() => void toggleResourcepack(item)}><span/></button><button className="icon remove-mod" onClick={() => void deleteResourcepack(item)}><X size={17}/></button></div>) : <p className="mod-empty">У цій збірці поки немає ресурспаків.</p>}</div> : <div className="local-mods">
+              </div> : view === "resourcepacks-installed" ? <div className="local-mods"><div className="local-mods-head"><b>Ресурспаки цієї збірки ({localResourcepacks.length})</b><button className="ghost" onClick={() => openFolder("resourcepacks")}><FolderOpen size={15}/> Відкрити папку</button></div><div className="local-mod-search"><Search size={17}/><input value={localResourcepackQuery} onChange={e => setLocalResourcepackQuery(e.target.value)} placeholder="Пошук встановлених ресурспаків…" aria-label="Пошук встановлених ресурспаків"/></div>{filteredLocalResourcepacks.length ? filteredLocalResourcepacks.map(item => <div className="mod-card" key={item.filename}><div className="mod-icon"><Layers3 size={19}/></div><div className="mod-info"><b>{item.filename}</b><small>{item.enabled ? "Увімкнений" : "Вимкнений"} · {(item.size / 1024 / 1024).toFixed(1)} MB</small></div><button className={`switch ${item.enabled ? "on" : ""}`} role="switch" aria-checked={item.enabled} onClick={() => void toggleResourcepack(item)}><span/></button><button className="icon remove-mod" onClick={() => void deleteResourcepack(item)}><X size={17}/></button></div>) : <p className="mod-empty">{localResourcepacks.length ? "За цим запитом ресурспаків не знайдено." : "У цій збірці поки немає ресурспаків."}</p>}</div> : <div className="local-mods">
                 <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void checkModUpdates()} disabled={checkingModUpdates || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingModUpdates ? "Перевіряю…" : "Перевірити оновлення"}</button><button className="ghost" onClick={() => void checkModDependencies()} disabled={checkingDependencies || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingDependencies ? "Перевіряю залежності…" : "Перевірити залежності"}</button><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
                 {dependencyIssues.length > 0 && <div className="mod-update-panel dependency-report">
                   <div className="local-mods-head"><b>Перевірка залежностей ({dependencyIssues.length})</b><button className="ghost" onClick={() => setDependencyIssues([])}>Закрити</button></div>
