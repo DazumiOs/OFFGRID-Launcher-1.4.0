@@ -10,7 +10,7 @@ use std::{
     fs::{self, File},
     process::{Command, Stdio},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use std::sync::atomic::{AtomicU32, Ordering};
 static GAME_PID: AtomicU32 = AtomicU32::new(0);
 pub fn stop_game() -> Result<(), String> {
@@ -224,6 +224,15 @@ pub fn launch(app: &AppHandle, item: &Instance) -> Result<(), String> {
         let code = child.wait().ok().and_then(|st| st.code());
         GAME_PID.store(0, Ordering::SeqCst);
         let _ = handle.emit("game-exit", GameExit { id, code });
+        if load_settings(&handle).minimize_to_tray {
+            if let Some(window) = handle.get_webview_window("main") {
+                let hidden = window.is_visible().map(|visible| !visible).unwrap_or(true);
+                if hidden {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        }
     });
     Ok(())
 }

@@ -256,6 +256,79 @@ pub async fn check_mod_updates(app: AppHandle, id: String) -> Result<Vec<ModUpda
 
 
 #[tauri::command]
+
+#[derive(Clone, Serialize)]
+pub struct DependencyIssue {
+    pub mod_title: String,
+    pub dependency_title: String,
+    pub status: String,
+    pub detail: String,
+}
+
+#[tauri::command]
+pub async fn check_mod_dependencies(app: AppHandle, id: String) -> Result<Vec<DependencyIssue>, String> {
+    let item = find_instance(&app, &id)?;
+    let loader = loader_key(&item.loader)?;
+    let root = instance_dir(&app, &item)?;
+    let mods_dir = root.join("mods");
+    let disabled_dir = root.join("disabled-mods");
+    let manifest = read_manifest(&mods_dir);
+    let mut installed_files = HashSet::new();
+    for dir in [&mods_dir, &disabled_dir] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if name.to_ascii_lowercase().ends_with(".jar") { installed_files.insert(name.to_string()); }
+                    }
+                }
+            }
+        }
+    }
+    let c = client()?;
+    let mut issues = Vec::new();
+    for (project_id, _) in manifest {
+        let version = match project_version(&c, &project_id, &item.version, loader).await { Ok(v) => v, Err(_) => continue };
+        let project = get_json(&c, &format!("{API}/project/{project_id}")).await.ok();
+        let mod_title = project.as_ref().and_then(|p| p["title"].as_str()).unwrap_or(&project_id).to_string();
+        if let Some(deps) = version["dependencies"].as_array() {
+            for dep in deps {
+                if dep["dependency_type"].as_str() != Some("required") { continue; }
+                let dep_version_result = if let Some(vid) = dep["version_id"].as_str() {
+                    version_by_id(&c, vid).await
+                } else if let Some(pid) = dep["project_id"].as_str() {
+                    project_version(&c, pid, &item.version, loader).await
+                } else {
+                    issues.push(DependencyIssue { mod_title: mod_title.clone(), dependency_title: "Невідома залежність".into(), status: "unknown".into(), detail: "Modrinth не надав ID залежності; автоматично перевірити її неможливо.".into() });
+                    continue;
+                };
+                let dep_version = match dep_version_result {
+                    Ok(v) => v,
+                    Err(err) => {
+                        let pid = dep["project_id"].as_str().unwrap_or("невідомий проєкт");
+                        let p = get_json(&c, &format!("{API}/project/{pid}")).await.ok();
+                        let title = p.as_ref().and_then(|x| x["title"].as_str()).unwrap_or(pid).to_string();
+                        issues.push(DependencyIssue { mod_title: mod_title.clone(), dependency_title: title, status: "incompatible".into(), detail: format!("Не знайдено сумісної версії для Minecraft {} та {}: {}", item.version, loader, err) });
+                        continue;
+                    }
+                };
+                let game_ok = dep_version["game_versions"].as_array().map(|a| a.iter().any(|v| v.as_str() == Some(item.version.as_str()))).unwrap_or(false);
+                let loader_ok = dep_version["loaders"].as_array().map(|a| a.iter().any(|v| v.as_str() == Some(loader))).unwrap_or(false);
+                let dep_files = dep_version["files"].as_array().map(|a| a.iter().filter_map(|f| f["filename"].as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+                let dep_title = if let Some(pid) = dep_version["project_id"].as_str() {
+                    get_json(&c, &format!("{API}/project/{pid}")).await.ok().and_then(|p| p["title"].as_str().map(str::to_string)).unwrap_or_else(|| pid.to_string())
+                } else { dep_version["name"].as_str().unwrap_or("Обов'язкова бібліотека").to_string() };
+                if !game_ok || !loader_ok {
+                    issues.push(DependencyIssue { mod_title: mod_title.clone(), dependency_title: dep_title, status: "incompatible".into(), detail: "Метадані залежності не відповідають версії Minecraft або завантажувачу цієї збірки.".into() });
+                } else if !dep_files.iter().any(|f| installed_files.contains(f)) {
+                    issues.push(DependencyIssue { mod_title: mod_title.clone(), dependency_title: dep_title, status: "missing".into(), detail: "Обов'язковий файл залежності не знайдений у папках mods або disabled-mods.".into() });
+                }
+            }
+        }
+    }
+    Ok(issues)
+}
+
 pub async fn update_modrinth_project(app: AppHandle, id: String, project_id: String) -> Result<String, String> {
     if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
     let item = find_instance(&app, &id)?;

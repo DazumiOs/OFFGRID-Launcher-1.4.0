@@ -13,6 +13,7 @@ type Settings = { nickname: string; memory: number; window_width: number; window
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
+type DependencyIssue = { mod_title: string; dependency_title: string; status: string; detail: string };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
@@ -107,6 +108,8 @@ export default function App() {
   const [modUpdates, setModUpdates] = useState<ModUpdate[]>([]);
   const [checkingModUpdates, setCheckingModUpdates] = useState(false);
   const [updatingModIds, setUpdatingModIds] = useState<string[]>([]);
+  const [dependencyIssues, setDependencyIssues] = useState<DependencyIssue[]>([]);
+  const [checkingDependencies, setCheckingDependencies] = useState(false);
   const [shaderQuery, setShaderQuery] = useState("");
   const [shaderResults, setShaderResults] = useState<ModHit[]>([]);
   const [shaderSort, setShaderSort] = useState("relevance");
@@ -690,6 +693,21 @@ export default function App() {
     }
   };
 
+  const checkModDependencies = async () => {
+    if (!active || checkingDependencies) return;
+    setCheckingDependencies(true);
+    setDependencyIssues([]);
+    try {
+      const issues = await invoke<DependencyIssue[]>("check_mod_dependencies", { id: active.id });
+      setDependencyIssues(issues);
+      setNotice(issues.length ? `Перевірку завершено: знайдено зауважень ${issues.length}.` : "Обов'язкових відсутніх залежностей серед модів Modrinth не знайдено.");
+    } catch (error) {
+      setNotice(`Не вдалося перевірити залежності: ${String(error)}`);
+    } finally {
+      setCheckingDependencies(false);
+    }
+  };
+
   const updateMod = async (projectId: string) => {
     if (!active || updatingModIds.includes(projectId)) return;
     setUpdatingModIds((current) => [...current, projectId]);
@@ -1122,7 +1140,15 @@ export default function App() {
                   <button className="icon remove-mod" title="Видалити" onClick={() => void deleteShader(shader)}><X size={17}/></button>
                 </div>) : <p className="mod-empty">У цій збірці поки немає шейдерпаків.</p>}
               </div> : <div className="local-mods">
-                <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void checkModUpdates()} disabled={checkingModUpdates || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingModUpdates ? "Перевіряю…" : "Перевірити оновлення"}</button><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
+                <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void checkModUpdates()} disabled={checkingModUpdates || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingModUpdates ? "Перевіряю…" : "Перевірити оновлення"}</button><button className="ghost" onClick={() => void checkModDependencies()} disabled={checkingDependencies || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingDependencies ? "Перевіряю залежності…" : "Перевірити залежності"}</button><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
+                {dependencyIssues.length > 0 && <div className="mod-update-panel dependency-report">
+                  <div className="local-mods-head"><b>Перевірка залежностей ({dependencyIssues.length})</b><button className="ghost" onClick={() => setDependencyIssues([])}>Закрити</button></div>
+                  {dependencyIssues.map((issue, index) => <div className="mod-update-row" key={`${issue.mod_title}-${issue.dependency_title}-${index}`}>
+                    <div className="mod-info"><b>{issue.dependency_title}</b><small>Потрібна для: {issue.mod_title}</small><small>{issue.detail}</small></div>
+                    <span className={`dependency-status ${issue.status}`}>{issue.status === "missing" ? "Відсутня" : issue.status === "incompatible" ? "Несумісна" : "Не перевірено"}</span>
+                  </div>)}
+                  <small className="dependency-footnote">Перевірка використовує метадані Modrinth. Моди, встановлені вручну або без доступних метаданих, можуть залишитися неперевіреними.</small>
+                </div>}
                 {modUpdates.length > 0 && <div className="mod-update-panel">
                   <div className="local-mods-head">
                     <b>Доступні оновлення ({modUpdates.length})</b>

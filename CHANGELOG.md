@@ -1,3 +1,8 @@
+# OffGrid Launcher 1.6.3
+
+- Added Modrinth metadata-based checks for required dependencies, including missing and incompatible dependency warnings.
+- Launcher window is restored and focused from the system tray after Minecraft exits or crashes when minimize-to-tray is enabled.
+
 # OffGrid Launcher 1.6.2
 
 - Added per-mod and bulk Modrinth update actions.

@@ -561,3 +561,9 @@ body { min-width: 780px; }
 .mod-update-details summary{cursor:pointer;user-select:none;color:var(--accent,#5fd08d)}
 .mod-update-details small{display:block;margin-top:4px;overflow-wrap:anywhere}
 .mod-update-row>button{flex:0 0 auto}
+
+.dependency-report{border-color:rgba(240,180,80,.3)}
+.dependency-status{flex:0 0 auto;font-size:11px;font-weight:700;color:#e7b65f}
+.dependency-status.incompatible{color:#e58a75}
+.dependency-status.unknown{color:var(--muted,#8993a2)}
+.dependency-footnote{display:block;margin-top:10px;color:var(--muted,#8993a2);line-height:1.5}
