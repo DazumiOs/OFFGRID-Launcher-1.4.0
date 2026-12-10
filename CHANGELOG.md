@@ -1,3 +1,8 @@
+# OffGrid Launcher 1.6.6
+
+- Fixed settings and other modal windows appearing behind foreground UI elements.
+- Added a dedicated high stacking layer and opaque modal surface to prevent background text from showing through, including in smaller window sizes.
+
 # OffGrid Launcher 1.6.5
 
 - Added a Java runtime check in launcher settings for managed Java 8, 17 and 21 installations.

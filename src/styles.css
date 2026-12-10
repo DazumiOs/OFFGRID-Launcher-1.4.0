@@ -78,8 +78,8 @@ h1, h2, p { margin: 0; }
 .play:hover:not(:disabled) { filter: brightness(1.08); }
 .play.small { height: 36px; min-width: 0; font-size: 13px; padding: 0 16px; }
 
-.backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; }
-.modal { width: 420px; max-width: calc(100vw - 40px); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: grid; gap: 16px; }
+.backdrop { position: fixed; inset: 0; z-index: 10000; isolation: isolate; background: rgba(0, 0, 0, 0.68); display: grid; place-items: center; }
+.modal { position: relative; z-index: 1; width: 420px; max-width: calc(100vw - 40px); background: #151a21; background-color: var(--panel); opacity: 1; border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: grid; gap: 16px; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; }
 .modal-head h2 { font-size: 18px; }
 .field { display: grid; gap: 7px; font-size: 13px; color: var(--muted); }

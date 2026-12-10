@@ -1412,7 +1412,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.6.5 · локальний профіль (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.6.6 · локальний профіль (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово
