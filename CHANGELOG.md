@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.6.1
+
+- Added the missing visible “Перевірити оновлення” button to the installed-mods tab.
+- Added a Modrinth-backed update check for projects tracked in the local Modrinth manifest.
+- Displays available version and current/latest file names; checking remains manual.
+
 # OffGrid Launcher 1.6.0
 
 - Added manual Modrinth update checking for mods installed through the Modrinth integration.

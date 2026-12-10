@@ -12,6 +12,7 @@ type Instance = { id: string; name: string; version: string; loader: string; mod
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
+type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
@@ -103,6 +104,8 @@ export default function App() {
   const [localMods, setLocalMods] = useState<LocalMod[]>([]);
   const [localModQuery, setLocalModQuery] = useState("");
   const [localModFilter, setLocalModFilter] = useState("all");
+  const [modUpdates, setModUpdates] = useState<ModUpdate[]>([]);
+  const [checkingModUpdates, setCheckingModUpdates] = useState(false);
   const [shaderQuery, setShaderQuery] = useState("");
   const [shaderResults, setShaderResults] = useState<ModHit[]>([]);
   const [shaderSort, setShaderSort] = useState("relevance");
@@ -686,6 +689,23 @@ export default function App() {
     }
   };
 
+  const checkModUpdates = async () => {
+    if (!active || checkingModUpdates) return;
+    setCheckingModUpdates(true);
+    setModUpdates([]);
+    try {
+      const result = await invoke<ModUpdate[]>("check_mod_updates", { id: active.id });
+      setModUpdates(result);
+      setNotice(result.length
+        ? `Знайдено доступних оновлень: ${result.length}. Перевір список нижче.`
+        : "Оновлень для модів, встановлених через Modrinth, не знайдено. Моди, додані вручну, не перевіряються.");
+    } catch (error) {
+      setNotice(`Не вдалося перевірити оновлення: ${String(error)}`);
+    } finally {
+      setCheckingModUpdates(false);
+    }
+  };
+
   const loadLocalMods = async () => {
     if (!active) return;
     try { setLocalMods(await invoke<LocalMod[]>("list_instance_mods", { id: active.id })); }
@@ -1077,7 +1097,13 @@ export default function App() {
                   <button className="icon remove-mod" title="Видалити" onClick={() => void deleteShader(shader)}><X size={17}/></button>
                 </div>) : <p className="mod-empty">У цій збірці поки немає шейдерпаків.</p>}
               </div> : <div className="local-mods">
-                <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
+                <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void checkModUpdates()} disabled={checkingModUpdates || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingModUpdates ? "Перевіряю…" : "Перевірити оновлення"}</button><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
+                {modUpdates.length > 0 && <div className="mod-update-panel">
+                  <div className="local-mods-head"><b>Доступні оновлення ({modUpdates.length})</b><button className="ghost" onClick={() => setModUpdates([])}>Закрити</button></div>
+                  {modUpdates.map((update) => <div className="mod-update-row" key={update.project_id}>
+                    <div className="mod-info"><b>{update.title}</b><small>Нова версія: {update.latest_version}</small><small>Поточні файли: {update.current_files.join(", ")}</small><small>Нові файли: {update.latest_files.join(", ")}</small></div>
+                  </div>)}
+                </div>}
                 <div className="local-mod-toolbar">
                   <div className="local-mod-search"><Search size={17}/><input value={localModQuery} onChange={(e) => setLocalModQuery(e.target.value)} placeholder="Пошук встановлених модів..." aria-label="Пошук встановлених модів"/></div>
                   <select value={localModFilter} onChange={(e) => setLocalModFilter(e.target.value)} aria-label="Фільтр модів"><option value="all">Усі моди</option><option value="enabled">Увімкнені</option><option value="disabled">Вимкнені</option></select>

@@ -51,6 +51,16 @@ async fn get_json(c: &reqwest::Client, url: &str) -> Result<Value, String> {
 
 fn manifest_path(mods_dir: &Path) -> std::path::PathBuf { mods_dir.join(".offgrid-modrinth.json") }
 
+#[derive(Clone, Serialize)]
+pub struct ModUpdate {
+    pub project_id: String,
+    pub title: String,
+    pub latest_version: String,
+    pub current_files: Vec<String>,
+    pub latest_files: Vec<String>,
+}
+
+
 fn read_manifest(mods_dir: &Path) -> HashMap<String, Vec<String>> {
     fs::read(manifest_path(mods_dir)).ok()
         .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
@@ -206,6 +216,42 @@ pub async fn install_modrinth_project(app: AppHandle, id: String, project_id: St
     for (pid, names) in file_map { manifest.entry(pid).or_default().extend(names); }
     write_manifest(&mods_dir, &manifest)?;
     Ok(if count == 0 { "Мод і його залежності вже встановлені.".into() } else { format!("Встановлено {count} файл(и) моду та обов’язкових залежностей.") })
+}
+
+
+#[tauri::command]
+pub async fn check_mod_updates(app: AppHandle, id: String) -> Result<Vec<ModUpdate>, String> {
+    let item = find_instance(&app, &id)?;
+    let loader = loader_key(&item.loader)?;
+    let mods_dir = instance_dir(&app, &item)?.join("mods");
+    let manifest = read_manifest(&mods_dir);
+    if manifest.is_empty() {
+        return Ok(Vec::new());
+    }
+    let c = client()?;
+    let mut updates = Vec::new();
+    for (project_id, current_files) in manifest {
+        let latest = match project_version(&c, &project_id, &item.version, loader).await {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let latest_files = latest["files"].as_array().map(|files| files.iter()
+            .filter_map(|f| f["filename"].as_str().map(str::to_string))
+            .collect::<Vec<_>>()).unwrap_or_default();
+        if latest_files.is_empty() { continue; }
+        let mut current_sorted = current_files.clone();
+        let mut latest_sorted = latest_files.clone();
+        current_sorted.sort();
+        latest_sorted.sort();
+        if current_sorted == latest_sorted { continue; }
+        let project = get_json(&c, &format!("{API}/project/{project_id}")).await.ok();
+        let title = project.as_ref().and_then(|p| p["title"].as_str())
+            .unwrap_or(&project_id).to_string();
+        let latest_version = latest["name"].as_str().or_else(|| latest["version_number"].as_str())
+            .unwrap_or("Нова версія").to_string();
+        updates.push(ModUpdate { project_id, title, latest_version, current_files, latest_files });
+    }
+    Ok(updates)
 }
 
 #[tauri::command]
