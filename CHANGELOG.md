@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.15
+- Added screenshot zoom controls with mouse-wheel zoom, plus/minus buttons, reset, double-click zoom, and drag-to-pan while zoomed.
+- Preserved screenshot gallery navigation and reset zoom/pan when switching between screenshots.
+
+
 ## 1.6.14
 - Set the minimum launcher window size to 1160×780 and updated the default window dimensions.
 - Reworked Modrinth catalog cards for responsive 5/4/3/2-column layouts, preventing narrow text columns and title overflow.

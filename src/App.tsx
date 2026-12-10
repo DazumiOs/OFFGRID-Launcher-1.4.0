@@ -249,6 +249,16 @@ export default function App() {
   const [modpackDetailLoading, setModpackDetailLoading] = useState(false);
   const [modpackDetailModQuery, setModpackDetailModQuery] = useState("");
   const [modpackLightboxIndex, setModpackLightboxIndex] = useState<number | null>(null);
+  const [modpackLightboxZoom, setModpackLightboxZoom] = useState(1);
+  const [modpackLightboxPan, setModpackLightboxPan] = useState({ x: 0, y: 0 });
+  const [modpackLightboxDragging, setModpackLightboxDragging] = useState(false);
+  const modpackLightboxDragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+
+  useEffect(() => {
+    setModpackLightboxZoom(1);
+    setModpackLightboxPan({ x: 0, y: 0 });
+    setModpackLightboxDragging(false);
+  }, [modpackLightboxIndex]);
   useEffect(() => {
     if (modpackLightboxIndex === null || !pendingModpack?.gallery?.length) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1789,7 +1799,24 @@ export default function App() {
                   {!modpackDetailLoading && modpackDetailTab==="gallery" && <div className="modpack-gallery">{(pendingModpack?.gallery || []).map((url,i)=><button className="modpack-gallery-item" key={`${url}-${i}`} onClick={()=>setModpackLightboxIndex(i)} aria-label={`Збільшити скриншот ${i+1}`}><img src={url} alt={`Скріншот ${i+1}`} loading="lazy"/></button>)}{!pendingModpack?.gallery.length && <p className="mod-empty">Автор не додав скриншоти до цієї збірки.</p>}</div>}
                 </div>
                 <div className="modal-actions"><button className="ghost" onClick={()=>makeModpackLink(pendingModpackProject.project_id,modpackDetailVersionId || pendingModpackProject.available_versions[0]?.version_id)}>Поділитися</button><button className="play small" disabled={isBusy || !modpackDetailVersionId} onClick={()=>void installModpack(pendingModpackProject.project_id,modpackDetailVersionId)}><Download size={15}/> Встановити вибрану версію</button></div>
-                {modpackLightboxIndex !== null && pendingModpack?.gallery?.[modpackLightboxIndex] && <div className="modpack-lightbox" onClick={()=>setModpackLightboxIndex(null)}><button className="icon lightbox-close" onClick={()=>setModpackLightboxIndex(null)}><X size={22}/></button><button className="lightbox-nav prev" onClick={e=>{e.stopPropagation();setModpackLightboxIndex((modpackLightboxIndex-1+pendingModpack.gallery.length)%pendingModpack.gallery.length)}}>‹</button><img src={pendingModpack.gallery[modpackLightboxIndex]} alt={`Скріншот ${modpackLightboxIndex+1}`} onClick={e=>e.stopPropagation()}/><button className="lightbox-nav next" onClick={e=>{e.stopPropagation();setModpackLightboxIndex((modpackLightboxIndex+1)%pendingModpack.gallery.length)}}>›</button><span>{modpackLightboxIndex+1} / {pendingModpack.gallery.length}</span></div>}
+                {modpackLightboxIndex !== null && pendingModpack?.gallery?.[modpackLightboxIndex] && <div className="modpack-lightbox" onClick={()=>setModpackLightboxIndex(null)} onWheel={e=>{e.preventDefault();e.stopPropagation();setModpackLightboxZoom(z=>Math.min(4,Math.max(1,+(z+(e.deltaY<0?0.2:-0.2)).toFixed(2))))}} onMouseMove={e=>{if(!modpackLightboxDragging)return;setModpackLightboxPan({x:modpackLightboxDragStart.current.panX+e.clientX-modpackLightboxDragStart.current.x,y:modpackLightboxDragStart.current.panY+e.clientY-modpackLightboxDragStart.current.y})}} onMouseUp={()=>setModpackLightboxDragging(false)} onMouseLeave={()=>setModpackLightboxDragging(false)}>
+                  <button className="icon lightbox-close" onClick={()=>setModpackLightboxIndex(null)}><X size={22}/></button>
+                  <div className="lightbox-zoom-controls" onClick={e=>e.stopPropagation()}>
+                    <button title="Зменшити" onClick={()=>setModpackLightboxZoom(z=>Math.max(1,+(z-0.25).toFixed(2)))}>−</button>
+                    <span>{Math.round(modpackLightboxZoom*100)}%</span>
+                    <button title="Збільшити" onClick={()=>setModpackLightboxZoom(z=>Math.min(4,+(z+0.25).toFixed(2)))}>+</button>
+                    <button title="Скинути масштаб" onClick={()=>{setModpackLightboxZoom(1);setModpackLightboxPan({x:0,y:0})}}>Скинути</button>
+                  </div>
+                  <button className="lightbox-nav prev" onClick={e=>{e.stopPropagation();setModpackLightboxIndex((modpackLightboxIndex-1+pendingModpack.gallery.length)%pendingModpack.gallery.length)}}>‹</button>
+                  <div className="lightbox-image-viewport" onClick={e=>e.stopPropagation()}>
+                    <img src={pendingModpack.gallery[modpackLightboxIndex]} alt={`Скріншот ${modpackLightboxIndex+1}`} draggable={false}
+                      style={{transform:`translate(${modpackLightboxPan.x}px, ${modpackLightboxPan.y}px) scale(${modpackLightboxZoom})`,cursor:modpackLightboxZoom>1?(modpackLightboxDragging?"grabbing":"grab"):"default"}}
+                      onDoubleClick={()=>{setModpackLightboxZoom(z=>z>1?1:2);setModpackLightboxPan({x:0,y:0})}}
+                      onMouseDown={e=>{if(modpackLightboxZoom<=1)return;e.preventDefault();setModpackLightboxDragging(true);modpackLightboxDragStart.current={x:e.clientX,y:e.clientY,panX:modpackLightboxPan.x,panY:modpackLightboxPan.y}}}/>
+                  </div>
+                  <button className="lightbox-nav next" onClick={e=>{e.stopPropagation();setModpackLightboxIndex((modpackLightboxIndex+1)%pendingModpack.gallery.length)}}>›</button>
+                  <span>{modpackLightboxIndex+1} / {pendingModpack.gallery.length}</span>
+                </div>}
               </div>
             )}
             {modal === "modpackpreview" && pendingModpack && (
