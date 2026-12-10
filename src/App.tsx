@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -25,6 +26,80 @@ type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "setting
 type MainView = "dashboard" | "home" | "worlds" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
+
+
+function renderModpackInline(text: string): ReactNode[] {
+  const tokenPattern = /(!\[[^\]]*\]\(https?:\/\/[^)\s]+\)|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(tokenPattern)) {
+    const value = match[0];
+    const index = match.index ?? 0;
+    if (index > last) parts.push(text.slice(last, index));
+    if (value.startsWith("![")) {
+      const parsed = value.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/);
+      if (parsed) parts.push(<img className="modpack-description-image" key={`img-${index}`} src={parsed[2]} alt={parsed[1]} loading="lazy" />);
+    } else if (value.startsWith("[")) {
+      const parsed = value.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+      if (parsed) parts.push(<a key={`link-${index}`} href={parsed[2]} target="_blank" rel="noopener noreferrer">{parsed[1]}</a>);
+    } else if (value.startsWith("**")) parts.push(<strong key={`bold-${index}`}>{value.slice(2,-2)}</strong>);
+    else if (value.startsWith("`")) parts.push(<code key={`code-${index}`}>{value.slice(1,-1)}</code>);
+    else parts.push(<em key={`em-${index}`}>{value.slice(1,-1)}</em>);
+    last = index + value.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+function ModpackMarkdown({ source }: { source: string }) {
+  const lines = source.replace(/\r/g, "").split("\n");
+  const blocks: ReactNode[] = [];
+  let paragraph: string[] = [];
+  let list: string[] = [];
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      blocks.push(<p key={`p-${blocks.length}`}>{paragraph.map((line, i) => <React.Fragment key={i}>{i > 0 && <br/>}{renderModpackInline(line)}</React.Fragment>)}</p>);
+      paragraph = [];
+    }
+  };
+  const flushList = () => {
+    if (list.length) {
+      blocks.push(<ul key={`ul-${blocks.length}`}>{list.map((line, i) => <li key={i}>{renderModpackInline(line)}</li>)}</ul>);
+      list = [];
+    }
+  };
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) { flushParagraph(); flushList(); return; }
+    if (/^<(?:(?:details|summary|\/details|\/summary)|[^>]+)>/i.test(trimmed)) return;
+    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      flushParagraph(); flushList();
+      const level = heading[1].length;
+      blocks.push(level === 1 ? <h2 key={`h-${index}`}>{renderModpackInline(heading[2])}</h2> : level === 2 ? <h3 key={`h-${index}`}>{renderModpackInline(heading[2])}</h3> : <h4 key={`h-${index}`}>{renderModpackInline(heading[2])}</h4>);
+      return;
+    }
+    if (/^!\[[^\]]*\]\(https?:\/\/[^)\s]+\)$/.test(trimmed)) {
+      flushParagraph(); flushList();
+      blocks.push(<div className="modpack-description-media" key={`media-${index}`}>{renderModpackInline(trimmed)}</div>);
+      return;
+    }
+    if (/^(?:[-*+]|\d+\.)\s+/.test(trimmed)) {
+      flushParagraph();
+      list.push(trimmed.replace(/^(?:[-*+]|\d+\.)\s+/, ""));
+      return;
+    }
+    flushList();
+    if (trimmed.startsWith("> ")) {
+      flushParagraph();
+      blocks.push(<blockquote key={`q-${index}`}>{renderModpackInline(trimmed.slice(2))}</blockquote>);
+      return;
+    }
+    paragraph.push(trimmed);
+  });
+  flushParagraph(); flushList();
+  return <div className="modpack-markdown">{blocks}</div>;
+}
 
 function MinecraftSkinViewer({ skin, className = "" }: { skin: string; className?: string }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -158,6 +233,17 @@ export default function App() {
   const [modpackDetailVersionId, setModpackDetailVersionId] = useState("");
   const [modpackDetailLoading, setModpackDetailLoading] = useState(false);
   const [modpackDetailModQuery, setModpackDetailModQuery] = useState("");
+  const [modpackLightboxIndex, setModpackLightboxIndex] = useState<number | null>(null);
+  useEffect(() => {
+    if (modpackLightboxIndex === null || !pendingModpack?.gallery?.length) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setModpackLightboxIndex(null);
+      if (event.key === "ArrowLeft") setModpackLightboxIndex(current => current === null ? null : (current - 1 + pendingModpack.gallery.length) % pendingModpack.gallery.length);
+      if (event.key === "ArrowRight") setModpackLightboxIndex(current => current === null ? null : (current + 1) % pendingModpack.gallery.length);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modpackLightboxIndex, pendingModpack]);
   const [installMcVersion, setInstallMcVersion] = useState("");
   const [installLoader, setInstallLoader] = useState("");
   const [installVersionId, setInstallVersionId] = useState("");
@@ -1677,7 +1763,7 @@ export default function App() {
                   {modpackDetailLoading && <p className="mod-empty">Завантаження інформації…</p>}
                   {!modpackDetailLoading && modpackDetailTab==="description" && <>
                     <div className="chips"><span className="chip">Minecraft {pendingModpack?.minecraft_version || pendingModpackProject.available_versions[0]?.minecraft_version}</span><span className="chip">{pendingModpack?.loader || pendingModpackProject.available_versions[0]?.loader}</span><span className="chip">{pendingModpack?.version_type || "release"}</span></div>
-                    <div className="modpack-description-full">{pendingModpack?.description || pendingModpackProject.description || "Автор не додав опис."}</div>
+                    <div className="modpack-description-full"><ModpackMarkdown source={pendingModpack?.description || pendingModpackProject.description || "Автор не додав опис."}/></div>
                     {pendingModpack?.changelog && <details className="modpack-changelog"><summary>Зміни у вибраній версії</summary><p>{pendingModpack.changelog}</p></details>}
                   </>}
                   {!modpackDetailLoading && modpackDetailTab==="mods" && <>
@@ -1685,9 +1771,10 @@ export default function App() {
                     <div className="modpack-mod-list">{(pendingModpack?.mods || []).filter(name=>name.toLowerCase().includes(modpackDetailModQuery.toLowerCase())).map(name=><div key={name}><Blocks size={14}/><span>{name}</span></div>)}{!pendingModpack?.mods.length && <p className="mod-empty">Список модів не вдалося отримати з маніфесту цієї версії.</p>}</div>
                   </>}
                   {!modpackDetailLoading && modpackDetailTab==="versions" && <div className="modpack-version-list">{modpackDetailVersions.map(version=><div className={modpackDetailVersionId===version.version_id?"selected":""} key={`${version.version_id}-${version.minecraft_version}-${version.loader}`}><span><b>{version.name}</b><small>Minecraft {version.minecraft_version} · {version.loader} · {new Date(version.date_published).toLocaleDateString("uk-UA")}</small></span><button className="ghost" onClick={()=>void selectModpackDetailVersion(version)}>{modpackDetailVersionId===version.version_id?"Обрано":"Переглянути"}</button><button className="play small" disabled={isBusy} onClick={()=>void installModpack(pendingModpackProject.project_id,version.version_id)}><Download size={14}/> Встановити</button></div>)}</div>}
-                  {!modpackDetailLoading && modpackDetailTab==="gallery" && <div className="modpack-gallery">{(pendingModpack?.gallery || []).map((url,i)=><img key={`${url}-${i}`} src={url} alt={`Скріншот ${i+1}`}/ >)}{!pendingModpack?.gallery.length && <p className="mod-empty">Автор не додав скриншоти до цієї збірки.</p>}</div>}
+                  {!modpackDetailLoading && modpackDetailTab==="gallery" && <div className="modpack-gallery">{(pendingModpack?.gallery || []).map((url,i)=><button className="modpack-gallery-item" key={`${url}-${i}`} onClick={()=>setModpackLightboxIndex(i)} aria-label={`Збільшити скриншот ${i+1}`}><img src={url} alt={`Скріншот ${i+1}`} loading="lazy"/></button>)}{!pendingModpack?.gallery.length && <p className="mod-empty">Автор не додав скриншоти до цієї збірки.</p>}</div>}
                 </div>
                 <div className="modal-actions"><button className="ghost" onClick={()=>makeModpackLink(pendingModpackProject.project_id,modpackDetailVersionId || pendingModpackProject.available_versions[0]?.version_id)}>Поділитися</button><button className="play small" disabled={isBusy || !modpackDetailVersionId} onClick={()=>void installModpack(pendingModpackProject.project_id,modpackDetailVersionId)}><Download size={15}/> Встановити вибрану версію</button></div>
+                {modpackLightboxIndex !== null && pendingModpack?.gallery?.[modpackLightboxIndex] && <div className="modpack-lightbox" onClick={()=>setModpackLightboxIndex(null)}><button className="icon lightbox-close" onClick={()=>setModpackLightboxIndex(null)}><X size={22}/></button><button className="lightbox-nav prev" onClick={e=>{e.stopPropagation();setModpackLightboxIndex((modpackLightboxIndex-1+pendingModpack.gallery.length)%pendingModpack.gallery.length)}}>‹</button><img src={pendingModpack.gallery[modpackLightboxIndex]} alt={`Скріншот ${modpackLightboxIndex+1}`} onClick={e=>e.stopPropagation()}/><button className="lightbox-nav next" onClick={e=>{e.stopPropagation();setModpackLightboxIndex((modpackLightboxIndex+1)%pendingModpack.gallery.length)}}>›</button><span>{modpackLightboxIndex+1} / {pendingModpack.gallery.length}</span></div>}
               </div>
             )}
             {modal === "modpackpreview" && pendingModpack && (

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.13
+- Reworked Modrinth catalog cards into a wider five-column layout on large screens with aligned titles, compact descriptions, and clearer metadata.
+- Added safe Markdown rendering for modpack descriptions, including headings, emphasis, lists, inline code, images, and clickable external links.
+- Added an enlarged screenshot lightbox with previous/next navigation and Escape/arrow-key controls.
+- Improved modpack details layout to avoid horizontal overflow and keep the content area independently scrollable.
+
 ## 1.6.12
 - Reworked Modrinth modpack cards into compact layouts with bounded descriptions and clearer metadata.
 - Added a dedicated modpack details window with description, author, download statistics, mod list, available versions, and gallery tabs.
