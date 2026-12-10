@@ -554,3 +554,10 @@ body { min-width: 780px; }
 .mod-update-row{display:flex;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line,rgba(255,255,255,.1))}
 .mod-update-row .mod-info{min-width:0;display:flex;flex-direction:column;gap:4px}
 .mod-update-row .mod-info small{overflow-wrap:anywhere}
+
+.mod-update-row{justify-content:space-between}
+.mod-update-row .mod-info{flex:1}
+.mod-update-details{margin-top:3px;color:var(--muted,#8993a2);font-size:11px}
+.mod-update-details summary{cursor:pointer;user-select:none;color:var(--accent,#5fd08d)}
+.mod-update-details small{display:block;margin-top:4px;overflow-wrap:anywhere}
+.mod-update-row>button{flex:0 0 auto}

@@ -1,3 +1,10 @@
+# OffGrid Launcher 1.6.2
+
+- Added per-mod and bulk Modrinth update actions.
+- Update downloads are staged and SHA-1 checked before replacing installed JARs.
+- Previous files are preserved in each build's `.offgrid-backups` directory for manual rollback.
+- Long current/new file lists are collapsed under “Деталі файлів”.
+
 # OffGrid Launcher 1.6.1
 
 - Added the missing visible “Перевірити оновлення” button to the installed-mods tab.

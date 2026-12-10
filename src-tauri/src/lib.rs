@@ -459,6 +459,7 @@ pub fn run() {
             modpack::install_modrinth_modpack,
             modrinth::install_modrinth_project,
             modrinth::check_mod_updates,
+            modrinth::update_modrinth_project,
             modrinth::list_instance_mods,
             import_mod_files,
             modrinth::set_mod_enabled,

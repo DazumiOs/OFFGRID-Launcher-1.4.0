@@ -106,6 +106,7 @@ export default function App() {
   const [localModFilter, setLocalModFilter] = useState("all");
   const [modUpdates, setModUpdates] = useState<ModUpdate[]>([]);
   const [checkingModUpdates, setCheckingModUpdates] = useState(false);
+  const [updatingModIds, setUpdatingModIds] = useState<string[]>([]);
   const [shaderQuery, setShaderQuery] = useState("");
   const [shaderResults, setShaderResults] = useState<ModHit[]>([]);
   const [shaderSort, setShaderSort] = useState("relevance");
@@ -689,6 +690,30 @@ export default function App() {
     }
   };
 
+  const updateMod = async (projectId: string) => {
+    if (!active || updatingModIds.includes(projectId)) return;
+    setUpdatingModIds((current) => [...current, projectId]);
+    try {
+      const message = await invoke<string>("update_modrinth_project", { id: active.id, projectId });
+      setNotice(message);
+      await loadLocalMods();
+      setModUpdates((current) => current.filter((item) => item.project_id !== projectId));
+    } catch (error) {
+      setNotice(`Не вдалося оновити мод: ${String(error)}`);
+    } finally {
+      setUpdatingModIds((current) => current.filter((item) => item !== projectId));
+    }
+  };
+
+  const updateAllMods = async () => {
+    if (!active || updatingModIds.length || !modUpdates.length) return;
+    const queue = [...modUpdates];
+    for (const item of queue) {
+      await updateMod(item.project_id);
+    }
+    setNotice("Оновлення сумісних модів завершено.");
+  };
+
   const checkModUpdates = async () => {
     if (!active || checkingModUpdates) return;
     setCheckingModUpdates(true);
@@ -1099,9 +1124,26 @@ export default function App() {
               </div> : <div className="local-mods">
                 <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void checkModUpdates()} disabled={checkingModUpdates || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingModUpdates ? "Перевіряю…" : "Перевірити оновлення"}</button><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
                 {modUpdates.length > 0 && <div className="mod-update-panel">
-                  <div className="local-mods-head"><b>Доступні оновлення ({modUpdates.length})</b><button className="ghost" onClick={() => setModUpdates([])}>Закрити</button></div>
+                  <div className="local-mods-head">
+                    <b>Доступні оновлення ({modUpdates.length})</b>
+                    <div className="row-actions">
+                      <button className="primary" onClick={() => void updateAllMods()} disabled={updatingModIds.length > 0}> {updatingModIds.length ? "Оновлюю…" : "Оновити всі сумісні"} </button>
+                      <button className="ghost" onClick={() => setModUpdates([])}>Закрити</button>
+                    </div>
+                  </div>
                   {modUpdates.map((update) => <div className="mod-update-row" key={update.project_id}>
-                    <div className="mod-info"><b>{update.title}</b><small>Нова версія: {update.latest_version}</small><small>Поточні файли: {update.current_files.join(", ")}</small><small>Нові файли: {update.latest_files.join(", ")}</small></div>
+                    <div className="mod-info">
+                      <b>{update.title}</b>
+                      <small>Нова версія: {update.latest_version}</small>
+                      <details className="mod-update-details">
+                        <summary>Деталі файлів</summary>
+                        <small>Поточні файли: {update.current_files.join(", ")}</small>
+                        <small>Нові файли: {update.latest_files.join(", ")}</small>
+                      </details>
+                    </div>
+                    <button className="ghost" onClick={() => void updateMod(update.project_id)} disabled={updatingModIds.includes(update.project_id) || updatingModIds.length > 0}>
+                      {updatingModIds.includes(update.project_id) ? "Оновлюю…" : "Оновити"}
+                    </button>
                   </div>)}
                 </div>}
                 <div className="local-mod-toolbar">

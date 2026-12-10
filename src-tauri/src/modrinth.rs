@@ -3,7 +3,7 @@ use crate::store::{e2s, instance_dir, find_instance, valid_component};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha1::Digest;
-use std::{collections::{HashMap, HashSet}, fs, path::Path};
+use std::{collections::{HashMap, HashSet}, fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use tauri::AppHandle;
 
 const API: &str = "https://api.modrinth.com/v2";
@@ -252,6 +252,72 @@ pub async fn check_mod_updates(app: AppHandle, id: String) -> Result<Vec<ModUpda
         updates.push(ModUpdate { project_id, title, latest_version, current_files, latest_files });
     }
     Ok(updates)
+}
+
+
+#[tauri::command]
+pub async fn update_modrinth_project(app: AppHandle, id: String, project_id: String) -> Result<String, String> {
+    if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
+    let item = find_instance(&app, &id)?;
+    let loader = loader_key(&item.loader)?;
+    let root = instance_dir(&app, &item)?;
+    let mods_dir = root.join("mods");
+    fs::create_dir_all(&mods_dir).map_err(e2s)?;
+    let c = client()?;
+    let version = project_version(&c, &project_id, &item.version, loader).await?;
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(e2s)?.as_secs();
+    let staging = root.join(format!(".offgrid-update-staging-{stamp}"));
+    if staging.exists() { fs::remove_dir_all(&staging).map_err(e2s)?; }
+    fs::create_dir_all(&staging).map_err(e2s)?;
+
+    let mut visited = HashSet::new();
+    let mut files_by_project = HashMap::new();
+    let install_result = install_version(&c, &version, &staging, &mut visited, &mut files_by_project, &item.version, loader).await;
+    if let Err(err) = install_result {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+
+    let mut manifest = read_manifest(&mods_dir);
+    let old_files = manifest.get(&project_id).cloned().unwrap_or_default();
+    let new_files = files_by_project.get(&project_id).cloned().unwrap_or_default();
+    let backup_dir = root.join(".offgrid-backups").join(stamp.to_string());
+    fs::create_dir_all(&backup_dir).map_err(e2s)?;
+
+    // Preserve replaced files before copying staged versions into the live mods folder.
+    for entry in fs::read_dir(&staging).map_err(e2s)? {
+        let entry = entry.map_err(e2s)?;
+        if !entry.file_type().map_err(e2s)?.is_file() { continue; }
+        let filename = entry.file_name();
+        let target = mods_dir.join(&filename);
+        if target.exists() {
+            let backup = backup_dir.join(&filename);
+            if backup.exists() { fs::remove_file(&backup).map_err(e2s)?; }
+            fs::rename(&target, &backup).map_err(e2s)?;
+        }
+        fs::rename(entry.path(), &target).map_err(e2s)?;
+    }
+
+    // Remove obsolete files belonging only to this project; keep files shared by another tracked project.
+    for filename in old_files {
+        if new_files.contains(&filename) { continue; }
+        let referenced_elsewhere = manifest.iter().any(|(pid, files)| pid != &project_id && files.contains(&filename));
+        if !referenced_elsewhere {
+            let old_path = mods_dir.join(&filename);
+            if old_path.is_file() {
+                let backup = backup_dir.join(&filename);
+                if !backup.exists() { fs::rename(&old_path, backup).map_err(e2s)?; }
+            }
+        }
+    }
+
+    for (pid, names) in files_by_project {
+        manifest.insert(pid, names);
+    }
+    write_manifest(&mods_dir, &manifest)?;
+    let _ = fs::remove_dir_all(&staging);
+    Ok(format!("Мод оновлено. Резервна копія попередніх файлів: .offgrid-backups/{stamp}"))
 }
 
 #[tauri::command]
