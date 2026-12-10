@@ -1,3 +1,7 @@
+# OffGrid Launcher 1.6.4
+
+- Fixed Rust command attributes for dependency checking and Modrinth mod updates.
+
 # OffGrid Launcher 1.6.3
 
 - Added Modrinth metadata-based checks for required dependencies, including missing and incompatible dependency warnings.

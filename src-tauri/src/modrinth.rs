@@ -255,8 +255,6 @@ pub async fn check_mod_updates(app: AppHandle, id: String) -> Result<Vec<ModUpda
 }
 
 
-#[tauri::command]
-
 #[derive(Clone, Serialize)]
 pub struct DependencyIssue {
     pub mod_title: String,
@@ -329,6 +327,7 @@ pub async fn check_mod_dependencies(app: AppHandle, id: String) -> Result<Vec<De
     Ok(issues)
 }
 
+#[tauri::command]
 pub async fn update_modrinth_project(app: AppHandle, id: String, project_id: String) -> Result<String, String> {
     if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
     let item = find_instance(&app, &id)?;
