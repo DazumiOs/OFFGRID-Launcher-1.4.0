@@ -83,8 +83,8 @@ fn save_window_preferences(
     app: AppHandle, width: u32, height: u32, fullscreen: bool, minimize_to_tray: bool
 ) -> Result<Settings, String> {
     let mut settings = store::load_settings(&app);
-    settings.window_width = width.clamp(780, 1800);
-    settings.window_height = height.clamp(540, 1200);
+    settings.window_width = width.clamp(1160, 1800);
+    settings.window_height = height.clamp(780, 1200);
     settings.fullscreen = fullscreen;
     settings.minimize_to_tray = minimize_to_tray;
     store::save_settings(&app, &settings)?;
@@ -659,7 +659,7 @@ pub fn run() {
         .setup(|app| {
             let saved = store::load_settings(app.handle());
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_size(tauri::LogicalSize::new(saved.window_width.clamp(780, 1800) as f64, saved.window_height.clamp(540, 1200) as f64));
+                let _ = window.set_size(tauri::LogicalSize::new(saved.window_width.clamp(1160, 1800) as f64, saved.window_height.clamp(780, 1200) as f64));
                 let _ = window.set_fullscreen(saved.fullscreen);
             }
             let icon = app.default_window_icon().cloned().expect("Default tray icon is configured");

@@ -28,14 +28,26 @@ type MainView = "dashboard" | "home" | "worlds" | "modrinth" | "mods" | "shaders
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
 
 
-function renderModpackInline(text: string): ReactNode[] {
-  const tokenPattern = /(!\[[^\]]*\]\(https?:\/\/[^)\s]+\)|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+function renderModpackInline(text: string, references: Record<string, string> = {}): ReactNode[] {
+  const expanded = text
+    .replace(/!\[([^\]]*)\]\[([^\]]*)\]/g, (_m, label: string, key: string) => {
+      const url = references[(key || label).trim().toLowerCase()];
+      return url ? `![${label}](${url})` : label;
+    })
+    .replace(/\[([^\]]+)\]\[([^\]]*)\]/g, (_m, label: string, key: string) => {
+      const url = references[(key || label).trim().toLowerCase()];
+      return url ? `[${label}](${url})` : label;
+    })
+    .replace(/\[(\d+)\]/g, (match: string, key: string) => {
+      const url = references[key.toLowerCase()];
+      return url ? `[${key}](${url})` : match;
+    });
+  const tokenPattern = /(!\[[^\]]*\]\(https?:\/\/[^)\s]+\)|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*\*[\s\S]+?\*\*|~~[\s\S]+?~~|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
   const parts: ReactNode[] = [];
   let last = 0;
-  for (const match of text.matchAll(tokenPattern)) {
-    const value = match[0];
-    const index = match.index ?? 0;
-    if (index > last) parts.push(text.slice(last, index));
+  for (const match of expanded.matchAll(tokenPattern)) {
+    const value = match[0], index = match.index ?? 0;
+    if (index > last) parts.push(expanded.slice(last, index));
     if (value.startsWith("![")) {
       const parsed = value.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/);
       if (parsed) parts.push(<img className="modpack-description-image" key={`img-${index}`} src={parsed[2]} alt={parsed[1]} loading="lazy" />);
@@ -43,58 +55,61 @@ function renderModpackInline(text: string): ReactNode[] {
       const parsed = value.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
       if (parsed) parts.push(<a key={`link-${index}`} href={parsed[2]} target="_blank" rel="noopener noreferrer">{parsed[1]}</a>);
     } else if (value.startsWith("**")) parts.push(<strong key={`bold-${index}`}>{value.slice(2,-2)}</strong>);
+    else if (value.startsWith("~~")) parts.push(<del key={`del-${index}`}>{value.slice(2,-2)}</del>);
     else if (value.startsWith("`")) parts.push(<code key={`code-${index}`}>{value.slice(1,-1)}</code>);
     else parts.push(<em key={`em-${index}`}>{value.slice(1,-1)}</em>);
     last = index + value.length;
   }
-  if (last < text.length) parts.push(text.slice(last));
+  if (last < expanded.length) parts.push(expanded.slice(last));
   return parts;
 }
 
 function ModpackMarkdown({ source }: { source: string }) {
-  const lines = source.replace(/\r/g, "").split("\n");
+  const references: Record<string, string> = {};
+  const contentLines = source.replace(/\r/g, "").split("\n").filter((line) => {
+    const definition = line.trim().match(/^\[([^\]]+)\]:\s*<?(https?:\/\/\S+)>?/);
+    if (!definition) return true;
+    references[definition[1].trim().toLowerCase()] = definition[2].replace(/[)>]+$/, "");
+    return false;
+  });
   const blocks: ReactNode[] = [];
-  let paragraph: string[] = [];
-  let list: string[] = [];
+  let paragraph: string[] = [], list: string[] = [], ordered = false;
   const flushParagraph = () => {
     if (paragraph.length) {
-      blocks.push(<p key={`p-${blocks.length}`}>{paragraph.map((line, i) => <React.Fragment key={i}>{i > 0 && <br/>}{renderModpackInline(line)}</React.Fragment>)}</p>);
+      blocks.push(<p key={`p-${blocks.length}`}>{paragraph.map((line, i) => <React.Fragment key={i}>{i > 0 && " "}{renderModpackInline(line, references)}</React.Fragment>)}</p>);
       paragraph = [];
     }
   };
   const flushList = () => {
     if (list.length) {
-      blocks.push(<ul key={`ul-${blocks.length}`}>{list.map((line, i) => <li key={i}>{renderModpackInline(line)}</li>)}</ul>);
+      const ListTag = ordered ? "ol" : "ul";
+      blocks.push(<ListTag key={`list-${blocks.length}`}>{list.map((line, i) => <li key={i}>{renderModpackInline(line, references)}</li>)}</ListTag>);
       list = [];
     }
   };
-  lines.forEach((line, index) => {
+  contentLines.forEach((line, index) => {
     const trimmed = line.trim();
     if (!trimmed) { flushParagraph(); flushList(); return; }
-    if (/^<(?:(?:details|summary|\/details|\/summary)|[^>]+)>/i.test(trimmed)) return;
-    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (/^<\/?(?:details|summary)\b/i.test(trimmed)) return;
+    const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (heading) {
       flushParagraph(); flushList();
       const level = heading[1].length;
-      blocks.push(level === 1 ? <h2 key={`h-${index}`}>{renderModpackInline(heading[2])}</h2> : level === 2 ? <h3 key={`h-${index}`}>{renderModpackInline(heading[2])}</h3> : <h4 key={`h-${index}`}>{renderModpackInline(heading[2])}</h4>);
+      blocks.push(level <= 2 ? <h2 key={`h-${index}`}>{renderModpackInline(heading[2], references)}</h2> : level === 3 ? <h3 key={`h-${index}`}>{renderModpackInline(heading[2], references)}</h3> : <h4 key={`h-${index}`}>{renderModpackInline(heading[2], references)}</h4>);
       return;
     }
-    if (/^!\[[^\]]*\]\(https?:\/\/[^)\s]+\)$/.test(trimmed)) {
-      flushParagraph(); flushList();
-      blocks.push(<div className="modpack-description-media" key={`media-${index}`}>{renderModpackInline(trimmed)}</div>);
-      return;
-    }
-    if (/^(?:[-*+]|\d+\.)\s+/.test(trimmed)) {
+    const listMatch = trimmed.match(/^([-*+]|\d+[.)])\s+(.+)$/);
+    if (listMatch) {
       flushParagraph();
-      list.push(trimmed.replace(/^(?:[-*+]|\d+\.)\s+/, ""));
-      return;
+      const nextOrdered = /^\d/.test(listMatch[1]);
+      if (list.length && nextOrdered !== ordered) flushList();
+      ordered = nextOrdered; list.push(listMatch[2]); return;
     }
     flushList();
     if (trimmed.startsWith("> ")) {
-      flushParagraph();
-      blocks.push(<blockquote key={`q-${index}`}>{renderModpackInline(trimmed.slice(2))}</blockquote>);
-      return;
+      flushParagraph(); blocks.push(<blockquote key={`q-${index}`}>{renderModpackInline(trimmed.slice(2), references)}</blockquote>); return;
     }
+    if (/^---+$/.test(trimmed)) { flushParagraph(); blocks.push(<hr key={`hr-${index}`} />); return; }
     paragraph.push(trimmed);
   });
   flushParagraph(); flushList();
@@ -140,8 +155,8 @@ export default function App() {
   const [ram, setRam] = useState(4);
   const [javaRuntimes, setJavaRuntimes] = useState<JavaRuntime[]>([]);
   const [javaBusy, setJavaBusy] = useState(false);
-  const [windowWidth, setWindowWidth] = useState(940);
-  const [windowHeight, setWindowHeight] = useState(620);
+  const [windowWidth, setWindowWidth] = useState(1160);
+  const [windowHeight, setWindowHeight] = useState(780);
   const [fullscreen, setFullscreen] = useState(false);
   const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [askBeforeSkinMod, setAskBeforeSkinMod] = useState(true);
@@ -344,8 +359,8 @@ export default function App() {
         setNick(s.nickname);
         setPlayerProfiles((current) => current.includes(s.nickname) ? current : [...current, s.nickname]);
         setRam(s.memory);
-        setWindowWidth(s.window_width ?? 940);
-        setWindowHeight(s.window_height ?? 620);
+        setWindowWidth(Math.max(1160, s.window_width ?? 1160));
+        setWindowHeight(Math.max(780, s.window_height ?? 780));
         setFullscreen(s.fullscreen ?? false);
         setMinimizeToTray(s.minimize_to_tray ?? true);
         setAskBeforeSkinMod(s.ask_before_skin_mod ?? true);
@@ -1659,11 +1674,11 @@ export default function App() {
                   <b>Вікно лаунчера</b>
                   <label className="field">
                     Ширина: <b>{windowWidth} px</b>
-                    <input type="range" min="780" max="1800" step="20" value={windowWidth} disabled={fullscreen} onChange={(e) => setWindowWidth(Number(e.target.value))} />
+                    <input type="range" min="1160" max="1800" step="20" value={windowWidth} disabled={fullscreen} onChange={(e) => setWindowWidth(Number(e.target.value))} />
                   </label>
                   <label className="field">
                     Висота: <b>{windowHeight} px</b>
-                    <input type="range" min="540" max="1200" step="20" value={windowHeight} disabled={fullscreen} onChange={(e) => setWindowHeight(Number(e.target.value))} />
+                    <input type="range" min="780" max="1200" step="20" value={windowHeight} disabled={fullscreen} onChange={(e) => setWindowHeight(Number(e.target.value))} />
                   </label>
                   <label className="check"><input type="checkbox" checked={fullscreen} onChange={(e) => setFullscreen(e.target.checked)} /> Повноекранний режим</label>
                   <label className="check"><input type="checkbox" checked={minimizeToTray} onChange={(e) => setMinimizeToTray(e.target.checked)} /> Згортати лаунчер у трей після запуску гри</label>

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.14
+- Set the minimum launcher window size to 1160×780 and updated the default window dimensions.
+- Reworked Modrinth catalog cards for responsive 5/4/3/2-column layouts, preventing narrow text columns and title overflow.
+- Fixed the modpack details dialog layout so the header, tabs and install actions remain fixed while only the selected tab content scrolls.
+- Improved Markdown descriptions with reference-style links/images, ordered lists, strikethrough, horizontal rules and safer wrapping.
+
+
 ## 1.6.13
 - Reworked Modrinth catalog cards into a wider five-column layout on large screens with aligned titles, compact descriptions, and clearer metadata.
 - Added safe Markdown rendering for modpack descriptions, including headings, emphasis, lists, inline code, images, and clickable external links.

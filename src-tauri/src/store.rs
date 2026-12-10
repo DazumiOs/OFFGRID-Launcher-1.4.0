@@ -44,8 +44,8 @@ pub struct Settings {
     pub auto_install_skin_mod: bool,
 }
 
-fn default_window_width() -> u32 { 940 }
-fn default_window_height() -> u32 { 620 }
+fn default_window_width() -> u32 { 1160 }
+fn default_window_height() -> u32 { 780 }
 fn default_true() -> bool { true }
 
 impl Default for Settings {
@@ -53,8 +53,8 @@ impl Default for Settings {
         Settings {
             nickname: "Player".into(),
             memory: 4,
-            window_width: 940,
-            window_height: 620,
+            window_width: 1160,
+            window_height: 780,
             fullscreen: false,
             minimize_to_tray: true,
             ask_before_skin_mod: true,
