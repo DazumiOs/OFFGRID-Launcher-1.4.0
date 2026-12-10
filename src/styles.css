@@ -567,3 +567,10 @@ body { min-width: 780px; }
 .dependency-status.incompatible{color:#e58a75}
 .dependency-status.unknown{color:var(--muted,#8993a2)}
 .dependency-footnote{display:block;margin-top:10px;color:var(--muted,#8993a2);line-height:1.5}
+
+.java-runtime-list { display: grid; gap: 8px; margin-top: 10px; }
+.java-runtime { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; border: 1px solid var(--border, rgba(255,255,255,.10)); border-radius: 9px; background: rgba(255,255,255,.025); }
+.java-runtime span { display: grid; gap: 3px; min-width: 0; }
+.java-runtime span small { overflow-wrap: anywhere; }
+.java-ok { color: #72c995; }
+.java-error { color: #e58b8b; }

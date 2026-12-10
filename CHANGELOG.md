@@ -1,3 +1,8 @@
+# OffGrid Launcher 1.6.5
+
+- Added a Java runtime check in launcher settings for managed Java 8, 17 and 21 installations.
+- Improved RAM allocation guidance for lightweight, modded and large modpack builds.
+
 # OffGrid Launcher 1.6.4
 
 - Fixed Rust command attributes for dependency checking and Modrinth mod updates.

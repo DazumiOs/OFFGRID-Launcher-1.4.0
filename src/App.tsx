@@ -10,6 +10,7 @@ import { SkinViewer } from "skinview3d";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
+type JavaRuntime = { major: number; path: string; version: string; working: boolean };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
@@ -60,6 +61,8 @@ export default function App() {
   const [selected, setSelected] = useState("");
   const [nick, setNick] = useState("Player");
   const [ram, setRam] = useState(4);
+  const [javaRuntimes, setJavaRuntimes] = useState<JavaRuntime[]>([]);
+  const [javaBusy, setJavaBusy] = useState(false);
   const [windowWidth, setWindowWidth] = useState(940);
   const [windowHeight, setWindowHeight] = useState(620);
   const [fullscreen, setFullscreen] = useState(false);
@@ -252,6 +255,19 @@ export default function App() {
     } catch (e) {
       setNotice(String(e));
       return false;
+    }
+  };
+
+  const refreshJavaRuntimes = async () => {
+    setJavaBusy(true);
+    try {
+      const runtimes = await invoke<JavaRuntime[]>("get_java_runtimes");
+      setJavaRuntimes(runtimes);
+      setNotice("Перевірку Java завершено.");
+    } catch (e) {
+      setNotice(`Не вдалося перевірити Java: ${String(e)}`);
+    } finally {
+      setJavaBusy(false);
     }
   };
 
@@ -1336,8 +1352,27 @@ export default function App() {
                 <label className="field">
                   Оперативна пам'ять: <b>{ram} GB</b>
                   <input type="range" min={2} max={16} value={ram} onChange={(e) => setRam(Number(e.target.value))} />
-                  <small>Для збірок з модами зазвичай достатньо 4–6 GB.</small>
+                  <small>Легкі збірки: 2–4 GB · більшість збірок з модами: 4–6 GB · важкі модпаки: 8–10 GB. Не виділяй Minecraft всю доступну RAM — Windows та іншим програмам теж потрібна пам’ять.</small>
                 </label>
+                <div className="window-settings">
+                  <b>Java для Minecraft</b>
+                  <small>OffGrid автоматично завантажує потрібну версію Java під час встановлення збірки. Тут можна перевірити вже встановлені середовища.</small>
+                  <button className="ghost" onClick={() => void refreshJavaRuntimes()} disabled={javaBusy}>
+                    {javaBusy ? "Перевіряю Java…" : "Перевірити Java"}
+                  </button>
+                  {javaRuntimes.length === 0 ? (
+                    <small>Натисни «Перевірити Java», щоб побачити встановлені версії.</small>
+                  ) : (
+                    <div className="java-runtime-list">
+                      {javaRuntimes.map((j) => (
+                        <div className="java-runtime" key={j.major}>
+                          <span><b>Java {j.major}</b><small>{j.version || j.path}</small></span>
+                          <b className={j.working ? "java-ok" : "java-error"}>{j.working ? "Працює" : "Помилка"}</b>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="window-settings">
                   <b>Вікно лаунчера</b>
                   <label className="field">
@@ -1377,7 +1412,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.5.7 · локальний профіль (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.6.5 · локальний профіль (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово

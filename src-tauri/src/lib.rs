@@ -13,6 +13,51 @@ use tauri::menu::{Menu, MenuItem};
 
 const FOLDERS: [&str; 6] = ["mods", "config", "resourcepacks", "shaderpacks", "saves", "root"];
 
+
+#[derive(serde::Serialize)]
+struct JavaRuntimeInfo {
+    major: u64,
+    path: String,
+    version: String,
+    working: bool,
+}
+
+#[tauri::command]
+fn get_java_runtimes(app: AppHandle) -> Result<Vec<JavaRuntimeInfo>, String> {
+    let root = store::minecraft_root(&app)?;
+    let mut found = Vec::new();
+    for major in [8_u64, 17, 21] {
+        if let Some(javaw) = install::find_java(&root, major) {
+            let executable = if cfg!(windows) {
+                javaw.parent()
+                    .map(|p| p.join("java.exe"))
+                    .filter(|p| p.is_file())
+                    .unwrap_or(javaw.clone())
+            } else {
+                javaw.clone()
+            };
+            let output = std::process::Command::new(&executable).arg("-version").output();
+            let (version, working) = match output {
+                Ok(result) => {
+                    let text = String::from_utf8_lossy(&result.stderr).trim().to_string();
+                    let text = if text.is_empty() {
+                        String::from_utf8_lossy(&result.stdout).trim().to_string()
+                    } else { text };
+                    (text.lines().next().unwrap_or("Версію не визначено").to_string(), result.status.success())
+                }
+                Err(error) => (format!("Не вдалося запустити: {error}"), false),
+            };
+            found.push(JavaRuntimeInfo {
+                major,
+                path: javaw.to_string_lossy().into_owned(),
+                version,
+                working,
+            });
+        }
+    }
+    Ok(found)
+}
+
 #[tauri::command]
 fn get_settings(app: AppHandle) -> Settings {
     store::load_settings(&app)
@@ -432,6 +477,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            get_java_runtimes,
             save_settings,
             save_window_preferences,
             save_skin_preferences,
