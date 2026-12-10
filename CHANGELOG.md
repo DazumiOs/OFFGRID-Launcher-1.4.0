@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.6.7
+
+- Added per-build diagnostics with the latest Minecraft crash report and latest.log.
+- Added report count, refresh, copy-to-clipboard and build-folder shortcuts.
+- Diagnostic text is limited to a safe excerpt to keep the UI responsive.
+
 # OffGrid Launcher 1.6.6
 
 - Fixed settings and other modal windows appearing behind foreground UI elements.

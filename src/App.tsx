@@ -11,6 +11,7 @@ import { SkinViewer } from "skinview3d";
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
 type JavaRuntime = { major: number; path: string; version: string; working: boolean };
+type InstanceDiagnostics = { latest_log: string; latest_crash_name: string; latest_crash: string; crash_count: number };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
@@ -19,7 +20,7 @@ type ModpackHit = { project_id: string; slug: string; title: string; description
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
-type Modal = null | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
+type Modal = null | "diagnostics" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
 type MainView = "dashboard" | "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
@@ -80,6 +81,9 @@ export default function App() {
   const [missingModsInstanceName, setMissingModsInstanceName] = useState("");
   const [importedModsCount, setImportedModsCount] = useState(0);
   const [consoleLog, setConsoleLog] = useState("");
+  const [diagnostics, setDiagnostics] = useState<InstanceDiagnostics | null>(null);
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
+  const [diagnosticsTab, setDiagnosticsTab] = useState<"crash" | "log">("crash");
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [running, setRunning] = useState<string[]>([]);
@@ -548,6 +552,22 @@ export default function App() {
       }
       if (imported.instance_id) void download(imported.instance_id);
     } catch (e) { setNotice(`Не вдалося імпортувати посилання: ${String(e)}`); }
+  };
+
+  const openDiagnostics = async () => {
+    if (!active) return;
+    setModal("diagnostics");
+    setDiagnosticsBusy(true);
+    setDiagnostics(null);
+    try {
+      const result = await invoke<InstanceDiagnostics>("get_instance_diagnostics", { id: active.id });
+      setDiagnostics(result);
+      setDiagnosticsTab(result.crash_count > 0 ? "crash" : "log");
+    } catch (e) {
+      setNotice(`Не вдалося зібрати діагностику: ${String(e)}`);
+    } finally {
+      setDiagnosticsBusy(false);
+    }
   };
 
   const openSettings = async () => {
@@ -1104,6 +1124,10 @@ export default function App() {
                   <b>Видалити</b>
                   <span>Збірка та її файли</span>
                 </button>
+                <button className="tile" onClick={() => void openDiagnostics()} disabled={isBusy}>
+                  <b>Діагностика</b>
+                  <span>Логи та звіти про помилки Minecraft</span>
+                </button>
               </div> : view === "modrinth" ? <div className="modrinth">
                 {active.loader === "Vanilla" ? <p className="lead">Modrinth-моди потребують Fabric, Forge або NeoForge. Створи збірку з одним із цих завантажувачів.</p> : <>
                   <form className="mod-search" onSubmit={(e) => { e.preventDefault(); void searchMods(); }}>
@@ -1412,7 +1436,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.6.6 · локальний профіль (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.6.7 · локальний профіль (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово
@@ -1483,6 +1507,33 @@ export default function App() {
                 </div>
                 <p className="lead">Скопіюй отримані файли до папки <b>mods</b> цієї збірки. Після цього можна запускати гру.</p>
                 <div className="modal-actions"><button className="ghost" onClick={() => setModal(null)}>Закрити</button><button className="play small" onClick={() => invoke("open_instance_folder", { id: missingModsInstanceId, kind: "mods" }).catch((e) => setNotice(String(e)))}><FolderOpen size={15}/> Відкрити папку модів</button></div>
+              </>
+            )}
+            {modal === "diagnostics" && active && (
+              <>
+                <div className="modal-head">
+                  <h2>Діагностика · {active.name}</h2>
+                  <button className="icon" onClick={() => setModal(null)}><X size={18}/></button>
+                </div>
+                {diagnosticsBusy ? <p className="lead">Збираю логи та перевіряю звіти…</p> : diagnostics && (
+                  <>
+                    <p className="lead">Знайдено звітів про аварійне завершення: <b>{diagnostics.crash_count}</b></p>
+                    <div className="view-tabs">
+                      <button className={diagnosticsTab === "crash" ? "on" : ""} onClick={() => setDiagnosticsTab("crash")}>Останній звіт</button>
+                      <button className={diagnosticsTab === "log" ? "on" : ""} onClick={() => setDiagnosticsTab("log")}>Останній лог</button>
+                    </div>
+                    {diagnosticsTab === "crash" && diagnostics.latest_crash_name && <small>{diagnostics.latest_crash_name}</small>}
+                    <pre className="diagnostics-output">{diagnosticsTab === "crash" ? diagnostics.latest_crash : diagnostics.latest_log}</pre>
+                    <div className="modal-actions">
+                      <button className="ghost" onClick={() => void openDiagnostics()}>Оновити</button>
+                      <button className="ghost" onClick={() => {
+                        const text = diagnosticsTab === "crash" ? diagnostics.latest_crash : diagnostics.latest_log;
+                        void navigator.clipboard.writeText(text).then(() => setNotice("Лог скопійовано.")).catch(() => setNotice("Не вдалося скопіювати лог."));
+                      }}>Копіювати текст</button>
+                      <button className="play small" onClick={() => invoke("open_instance_folder", { id: active.id, kind: "root" }).catch((e) => setNotice(String(e)))}>Відкрити папку збірки</button>
+                    </div>
+                  </>
+                )}
               </>
             )}
             {modal === "importchoice" && (

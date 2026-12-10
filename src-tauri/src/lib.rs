@@ -324,6 +324,55 @@ async fn import_share_manifest(app: AppHandle, manifest: String) -> Result<Strin
     pack::import_share_manifest(&app, &manifest).await
 }
 
+
+#[derive(serde::Serialize)]
+struct InstanceDiagnostics {
+    latest_log: String,
+    latest_crash_name: String,
+    latest_crash: String,
+    crash_count: usize,
+}
+
+#[tauri::command]
+fn get_instance_diagnostics(app: AppHandle, id: String) -> Result<InstanceDiagnostics, String> {
+    let item = store::find_instance(&app, &id)?;
+    let dir = store::instance_dir(&app, &item)?;
+
+    let latest_log_path = dir.join("logs").join("latest.log");
+    let latest_log = if latest_log_path.is_file() {
+        let bytes = std::fs::read(&latest_log_path).map_err(e2s)?;
+        let text = String::from_utf8_lossy(&bytes);
+        text.chars().rev().take(30000).collect::<String>().chars().rev().collect()
+    } else {
+        "Файл logs/latest.log ще не створено. Запусти Minecraft хоча б один раз.".to_string()
+    };
+
+    let crash_dir = dir.join("crash-reports");
+    let mut crash_files: Vec<std::path::PathBuf> = if crash_dir.is_dir() {
+        std::fs::read_dir(&crash_dir)
+            .map_err(e2s)?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("txt"))
+            .collect()
+    } else { Vec::new() };
+    crash_files.sort_by_key(|path| {
+        std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    });
+    let crash_count = crash_files.len();
+    let latest_path = crash_files.last().cloned();
+    let (latest_crash_name, latest_crash) = if let Some(path) = latest_path {
+        let name = path.file_name().and_then(|x| x.to_str()).unwrap_or("crash-report.txt").to_string();
+        let bytes = std::fs::read(&path).map_err(e2s)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let excerpt = text.chars().take(30000).collect::<String>();
+        (name, excerpt)
+    } else {
+        ("".to_string(), "Звітів про аварійне завершення не знайдено.".to_string())
+    };
+
+    Ok(InstanceDiagnostics { latest_log, latest_crash_name, latest_crash, crash_count })
+}
+
 #[tauri::command]
 fn read_instance_log(app: AppHandle, id: String) -> Result<String, String> {
     let item = store::find_instance(&app, &id)?;
@@ -485,6 +534,7 @@ pub fn run() {
             build_share_manifest,
             import_share_manifest,
             read_instance_log,
+            get_instance_diagnostics,
             stop_game,
             save_game_options,
             get_game_options,

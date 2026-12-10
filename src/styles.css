@@ -574,3 +574,5 @@ body { min-width: 780px; }
 .java-runtime span small { overflow-wrap: anywhere; }
 .java-ok { color: #72c995; }
 .java-error { color: #e58b8b; }
+
+.diagnostics-output { max-height: min(42vh, 420px); min-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: #090c10; color: #cbd5e1; font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
