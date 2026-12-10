@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3, Upload } from "lucide-react";
+import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3, Upload, Star, Package } from "lucide-react";
 import { SkinViewer } from "skinview3d";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
@@ -231,6 +231,7 @@ export default function App() {
   const [instanceQuery, setInstanceQuery] = useState("");
   const [instanceSort, setInstanceSort] = useState("recent");
   const [recentBuildIds, setRecentBuildIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("offgrid.recent-builds") || "[]"); } catch { return []; } });
+  const [favoriteBuildIds, setFavoriteBuildIds] = useState<string[]>(() => { try { const value = JSON.parse(localStorage.getItem("offgrid.favorite-builds") || "[]"); return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []; } catch { return []; } });
   const [modpackQuery, setModpackQuery] = useState("");
   const [modpackVersion, setModpackVersion] = useState("");
   const [modpackLoader, setModpackLoader] = useState("");
@@ -282,6 +283,9 @@ export default function App() {
   const modResultsScrollRef = useRef<HTMLDivElement | null>(null);
 
   const active = useMemo(() => instances.find((x) => x.id === selected) ?? instances[0], [instances, selected]);
+  const favoriteBuilds = useMemo(() => favoriteBuildIds.map(id => instances.find(item => item.id === id)).filter((item): item is Instance => !!item), [favoriteBuildIds, instances]);
+  const dashboardStats = useMemo(() => ({ total: instances.length, installed: instances.filter(item => item.installed).length, mods: instances.reduce((sum, item) => sum + item.mods, 0) }), [instances]);
+  const toggleFavoriteBuild = (id: string) => setFavoriteBuildIds(current => { const next = current.includes(id) ? current.filter(item => item !== id) : [id, ...current]; localStorage.setItem("offgrid.favorite-builds", JSON.stringify(next)); return next; });
   const sortedInstances = useMemo(() => {
     const q = instanceQuery.trim().toLocaleLowerCase();
     const list = instances.filter(x => !q || `${x.name} ${x.version} ${x.loader}`.toLocaleLowerCase().includes(q));
@@ -1255,16 +1259,12 @@ export default function App() {
           <input className="instance-search" value={instanceQuery} onChange={e => setInstanceQuery(e.target.value)} placeholder="Пошук збірок…" />
           <select className="instance-sort" value={instanceSort} onChange={e => setInstanceSort(e.target.value)}><option value="recent">Нещодавні</option><option value="name">За назвою</option><option value="version">За версією</option><option value="loader">За завантажувачем</option></select>
           {sortedInstances.map((item) => (
-            <button
-              key={item.id}
-              className={`row ${active?.id === item.id ? "on" : ""}`}
-              onClick={() => { setSelected(item.id); setView("home"); }}
-            >
-              <b>{item.name}</b>
-              <span>
-                {item.version} · {item.loader}
-              </span>
-            </button>
+            <div className="instance-row-wrap" key={item.id}>
+              <button className={`row ${active?.id === item.id ? "on" : ""}`} onClick={() => { setSelected(item.id); setView("home"); }}>
+                <b>{item.name}</b><span>{item.version} · {item.loader}</span>
+              </button>
+              <button className={`instance-favorite ${favoriteBuildIds.includes(item.id) ? "on" : ""}`} title={favoriteBuildIds.includes(item.id) ? "Прибрати з обраного" : "Додати в обране"} onClick={() => toggleFavoriteBuild(item.id)}><Star size={14} fill={favoriteBuildIds.includes(item.id) ? "currentColor" : "none"}/></button>
+            </div>
           ))}
           <button className="row add" onClick={openCreate} disabled={isBusy}>
             <Plus size={16} /> Нова збірка
@@ -1295,7 +1295,7 @@ export default function App() {
                   <span className="eyebrow">ТВІЙ ПЕРСОНАЖ</span>
                   <h2>{nick || "Player"}</h2>
                   <p>Переглядай свій образ і керуй скіном. Налаштування та завантаження скінів будуть доступні тут.</p>
-                  <button className="play skin-manage" onClick={() => setView("skins")}><Palette size={16}/> Налаштувати скін</button>
+                  <div className="dashboard-hero-actions"><button className="play skin-manage" onClick={() => setView("skins")}><Palette size={16}/> Налаштувати скін</button><button className="ghost dashboard-launch" onClick={() => void play()} disabled={!active || isBusy || isRunning}><Play size={15}/> {active ? `Грати · ${active.name}` : "Створи збірку"}</button></div>
                 </div>
                 <div className="player-stage" aria-label="Попередній перегляд скіну гравця">
                   <div className="player-glow"/>
@@ -1303,19 +1303,31 @@ export default function App() {
                   <span className="player-caption">{skinSystemEnabled && skinImage ? "CURRENT SKIN" : "SKIN PREVIEW"}</span>
                 </div>
               </div>
-              <div className="dashboard-shortcuts">
-                <button className="dashboard-shortcut" onClick={() => { setView("modpacks"); setModpackQuery(""); setModpackSort("downloads"); }}>
-                  <span className="shortcut-icon"><Layers3 size={20}/></span><span><b>Готові збірки</b><small>Знайди та встанови модпак</small></span><ChevronRight size={18}/>
-                </button>
-                <button className="dashboard-shortcut" onClick={() => setView("skins")}>
-                  <span className="shortcut-icon"><Palette size={20}/></span><span><b>Керування скіном</b><small>Персоналізація персонажа</small></span><ChevronRight size={18}/>
-                </button>
-                <button className="dashboard-shortcut" onClick={openCreate} disabled={isBusy}>
-                  <span className="shortcut-icon"><Plus size={20}/></span><span><b>Створити збірку</b><small>Нова конфігурація Minecraft</small></span><ChevronRight size={18}/>
-                </button>
+              <div className="dashboard-stats">
+                <div className="dashboard-stat"><span>МОЇ ЗБІРКИ</span><b>{dashboardStats.total}</b><small>Усього створено</small></div>
+                <div className="dashboard-stat"><span>ГОТОВІ ДО ГРИ</span><b>{dashboardStats.installed}</b><small>Встановлені збірки</small></div>
+                <div className="dashboard-stat"><span>МОДИ</span><b>{dashboardStats.mods.toLocaleString("uk-UA")}</b><small>У всіх збірках</small></div>
               </div>
-              <div className="dashboard-section-head"><div><span className="eyebrow">ШВИДКИЙ ДОСТУП</span><h2><Play size={18}/> Нещодавні збірки</h2><p>Продовжуй гру з останніх використаних збірок</p></div></div>
-              <div className="dashboard-top-packs">{recentBuildIds.map(id => instances.find(x => x.id === id)).filter((x): x is Instance => !!x).map(item => <button className="dashboard-pack" key={item.id} onClick={() => { setSelected(item.id); setView("home"); }}><b>{item.name}</b><span>{item.version} · {item.loader}</span></button>)}{!recentBuildIds.some(id => instances.some(x => x.id === id)) && <p className="mod-empty">Тут з’являться збірки, які ти запускав останнім часом.</p>}</div>
+              <div className="dashboard-section-head"><div><span className="eyebrow">ШВИДКИЙ ДОСТУП</span><h2>Інструменти OffGrid</h2><p>Основні розділи лаунчера в один клік</p></div></div>
+              <div className="dashboard-shortcuts dashboard-shortcuts-expanded">
+                <button className="dashboard-shortcut" onClick={() => { setView("modpacks"); setModpackQuery(""); setModpackSort("downloads"); }}><span className="shortcut-icon"><Layers3 size={20}/></span><span><b>Готові збірки</b><small>Знайти модпак на Modrinth</small></span><ChevronRight size={18}/></button>
+                <button className="dashboard-shortcut" onClick={() => { if (!active) { setNotice("Спочатку створи або вибери збірку."); return; } setView("mods"); void loadLocalMods(); }}><span className="shortcut-icon"><Package size={20}/></span><span><b>Моди</b><small>Керування модами активної збірки</small></span><ChevronRight size={18}/></button>
+                <button className="dashboard-shortcut" onClick={() => { if (!active) { setNotice("Спочатку створи або вибери збірку."); return; } setView("worlds"); void loadWorlds(); }}><span className="shortcut-icon"><House size={20}/></span><span><b>Світи</b><small>Збереження активної збірки</small></span><ChevronRight size={18}/></button>
+                <button className="dashboard-shortcut" onClick={() => { if (!active) { setNotice("Спочатку створи або вибери збірку."); return; } setView("shaders"); void searchShaders(); }}><span className="shortcut-icon"><Palette size={20}/></span><span><b>Шейдери</b><small>Знайти та встановити шейдери</small></span><ChevronRight size={18}/></button>
+                <button className="dashboard-shortcut" onClick={() => { if (!active) { setNotice("Спочатку створи або вибери збірку."); return; } setView("resourcepacks"); void searchResourcepacks(); }}><span className="shortcut-icon"><FolderOpen size={20}/></span><span><b>Ресурспаки</b><small>Текстури та оформлення гри</small></span><ChevronRight size={18}/></button>
+                <button className="dashboard-shortcut" onClick={() => setView("skins")}><span className="shortcut-icon"><UserRound size={20}/></span><span><b>Профіль і скін</b><small>Персоналізація персонажа</small></span><ChevronRight size={18}/></button>
+                <button className="dashboard-shortcut" onClick={() => { if (!active) { setNotice("Спочатку створи або вибери збірку."); return; } setView("mods"); void loadLocalMods(); void checkModUpdates(); }}><span className="shortcut-icon"><Search size={20}/></span><span><b>Оновлення модів</b><small>Перевірити оновлення активної збірки</small></span><ChevronRight size={18}/></button>
+              </div>
+              <div className="dashboard-section-head"><div><span className="eyebrow">ОБРАНЕ</span><h2><Star size={18}/> Улюблені збірки</h2><p>Збірки, які ти позначив зірочкою</p></div></div>
+              <div className="dashboard-build-grid">
+                {favoriteBuilds.map(item => <div className="dashboard-build-card" key={item.id}><button className="dashboard-build-open" onClick={() => { setSelected(item.id); setView("home"); }}><b>{item.name}</b><span>{item.version} · {item.loader}</span><small>{item.installed ? "Готова до запуску" : "Потрібне встановлення"}</small></button><button className="dashboard-favorite on" title="Прибрати з обраного" onClick={() => toggleFavoriteBuild(item.id)}><Star size={16} fill="currentColor"/></button></div>)}
+                {!favoriteBuilds.length && <p className="mod-empty dashboard-empty">Тут будуть твої улюблені збірки. Познач їх зірочкою у списку збірок ліворуч або в нещодавніх.</p>}
+              </div>
+              <div className="dashboard-section-head"><div><span className="eyebrow">ШВИДКИЙ ДОСТУП</span><h2><Play size={18}/> Нещодавні збірки</h2><p>Продовжуй гру з останніх використаних збірок</p></div><button className="ghost" onClick={() => setView("home")} disabled={!active}>Відкрити активну <ChevronRight size={15}/></button></div>
+              <div className="dashboard-build-grid">
+                {recentBuildIds.map(id => instances.find(x => x.id === id)).filter((x): x is Instance => !!x).map(item => <div className="dashboard-build-card" key={item.id}><button className="dashboard-build-open" onClick={() => { setSelected(item.id); setView("home"); }}><b>{item.name}</b><span>{item.version} · {item.loader}</span><small>{item.installed ? "Готова до запуску" : "Потрібне встановлення"}</small></button><button className={`dashboard-favorite ${favoriteBuildIds.includes(item.id) ? "on" : ""}`} title={favoriteBuildIds.includes(item.id) ? "Прибрати з обраного" : "Додати в обране"} onClick={() => toggleFavoriteBuild(item.id)}><Star size={16} fill={favoriteBuildIds.includes(item.id) ? "currentColor" : "none"}/></button></div>)}
+                {!recentBuildIds.some(id => instances.some(x => x.id === id)) && <p className="mod-empty dashboard-empty">Тут з’являться збірки, які ти запускав останнім часом.</p>}
+              </div>
               <div className="dashboard-section-head"><div><span className="eyebrow">MODRINTH</span><h2><Trophy size={19}/> ТОП-5 популярних збірок</h2><p>Найпопулярніші модпаки за кількістю завантажень</p></div><button className="ghost" onClick={() => { setView("modpacks"); setModpackQuery(""); setModpackSort("downloads"); }}>Усі збірки <ChevronRight size={15}/></button></div>
               <div className="dashboard-top-packs">
                 {dashboardPacks.map((pack, index) => <button className="dashboard-pack" key={pack.project_id} onClick={() => { setView("modpacks"); setModpackQuery(pack.title); }}>

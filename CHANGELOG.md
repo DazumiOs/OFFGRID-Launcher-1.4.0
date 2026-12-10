@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.16
+- Expanded the home dashboard into a launcher hub with build statistics, quick links to core tools, and a direct launch action for the active build.
+- Added persistent favorite builds with star controls in the sidebar and dashboard.
+- Improved recent-build cards with installation status and quick navigation.
+- Added a one-click shortcut to check Modrinth mod updates for the active build.
+
+
 ## 1.6.15
 - Added screenshot zoom controls with mouse-wheel zoom, plus/minus buttons, reset, double-click zoom, and drag-to-pan while zoomed.
 - Preserved screenshot gallery navigation and reset zoom/pan when switching between screenshots.
