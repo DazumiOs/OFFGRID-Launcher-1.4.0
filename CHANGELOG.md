@@ -1,4 +1,11 @@
-# OffGrid Launcher 1.6.10
+# OffGrid Launcher 1.6.11
+
+- Added a per-build world manager: list, search, open the saves folder, delete, import and export worlds as ZIP archives.
+- World ZIP import validates archive paths, requires `level.dat`, refuses overwrites, rejects symbolic links, and limits uncompressed content to 8 GB.
+- Added expanded build information: Minecraft version, loader, installation state, mod count, build ID and world count.
+- Added multiple local offline player profiles with add, switch and remove actions; the active nickname is saved to launcher settings.
+
+## 1.6.10
 
 - Додано пошук серед встановлених шейдерів у розділі «Мої шейдери».
 - Додано пошук серед встановлених ресурспаків у розділі «Мої ресурспаки».

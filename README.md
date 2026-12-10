@@ -1,3 +1,5 @@
+# OffGrid Launcher 1.6.11
+
 # OffGrid Launcher 1.0.4
 
 ## Зміни 1.0.2

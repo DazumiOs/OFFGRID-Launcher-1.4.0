@@ -581,3 +581,13 @@ body { min-width: 780px; }
 .actions .tile { min-width: 0; }
 
 .instance-search,.instance-sort{width:100%;margin:5px 0;padding:8px 10px;background:#15171b;border:1px solid #292c32;border-radius:8px;color:inherit;font:inherit;font-size:12px;outline:none}.instance-search:focus,.instance-sort:focus{border-color:#6d7582}
+
+/* 1.6.11: build information and local player profile controls */
+.build-info-panel{grid-column:1/-1;display:grid;gap:13px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.build-info-panel>b{font-size:14px}
+.build-info-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.build-info-grid>span{display:grid;gap:5px;padding:10px;border:1px solid var(--line);border-radius:9px;color:var(--muted);font-size:11px;min-width:0}
+.build-info-grid strong{color:var(--text);font-size:12px;overflow-wrap:anywhere}
+.profile-manage-row{display:flex;gap:8px;align-items:center}
+.profile-manage-row input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
+@media(max-width:900px){.build-info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

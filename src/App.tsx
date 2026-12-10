@@ -14,6 +14,7 @@ type JavaRuntime = { major: number; path: string; version: string; working: bool
 type InstanceDiagnostics = { latest_log: string; latest_crash_name: string; latest_crash: string; crash_count: number };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
+type WorldInfo = { name: string; size_bytes: number };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
 type DependencyIssue = { mod_title: string; dependency_title: string; status: string; detail: string };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
@@ -21,7 +22,7 @@ type ModpackDetails = { project_id: string; version_id: string; title: string; v
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
 type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
-type MainView = "dashboard" | "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
+type MainView = "dashboard" | "home" | "worlds" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
 
@@ -132,6 +133,11 @@ export default function App() {
   const [resourceLoading, setResourceLoading] = useState(false);
   const [localResourcepacks, setLocalResourcepacks] = useState<LocalMod[]>([]);
   const [localResourcepackQuery, setLocalResourcepackQuery] = useState("");
+  const [worlds, setWorlds] = useState<WorldInfo[]>([]);
+  const [worldQuery, setWorldQuery] = useState("");
+  const [worldBusy, setWorldBusy] = useState(false);
+  const [playerProfiles, setPlayerProfiles] = useState<string[]>(() => { try { const parsed = JSON.parse(localStorage.getItem("offgrid.player-profiles") || "[]"); return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []; } catch { return []; } });
+  const [profileToAdd, setProfileToAdd] = useState("");
   const [instanceQuery, setInstanceQuery] = useState("");
   const [instanceSort, setInstanceSort] = useState("recent");
   const [recentBuildIds, setRecentBuildIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("offgrid.recent-builds") || "[]"); } catch { return []; } });
@@ -181,6 +187,8 @@ export default function App() {
     const q = localResourcepackQuery.trim().toLocaleLowerCase();
     return localResourcepacks.filter(item => !q || item.filename.toLocaleLowerCase().includes(q));
   }, [localResourcepacks, localResourcepackQuery]);
+  const filteredWorlds = useMemo(() => { const q = worldQuery.trim().toLocaleLowerCase(); return worlds.filter(w => !q || w.name.toLocaleLowerCase().includes(q)); }, [worlds, worldQuery]);
+  useEffect(() => { localStorage.setItem("offgrid.player-profiles", JSON.stringify(playerProfiles)); }, [playerProfiles]);
   const isRunning = !!active && running.includes(active.id);
 
   useEffect(() => {
@@ -199,6 +207,8 @@ export default function App() {
     setLocalShaders([]);
     setLocalShaderQuery("");
     setLocalResourcepackQuery("");
+    setWorlds([]);
+    setWorldQuery("");
   }, [active?.id]);
   const isBusy = busy !== null;
   const openModpackLink = useCallback(async (raw: string) => {
@@ -241,6 +251,7 @@ export default function App() {
     invoke<Settings>("get_settings")
       .then((s) => {
         setNick(s.nickname);
+        setPlayerProfiles((current) => current.includes(s.nickname) ? current : [...current, s.nickname]);
         setRam(s.memory);
         setWindowWidth(s.window_width ?? 940);
         setWindowHeight(s.window_height ?? 620);
@@ -283,6 +294,7 @@ export default function App() {
     try {
       const s = await invoke<Settings>("save_settings", { nickname: nick, memory: ram });
       setNick(s.nickname);
+      setPlayerProfiles((current) => current.includes(s.nickname) ? current : [...current, s.nickname]);
       return true;
     } catch (e) {
       setNotice(String(e));
@@ -1032,7 +1044,17 @@ export default function App() {
     if (view === "mods") void loadLocalMods();
     if (view === "shaders") void searchShaders();
     if (view === "shaderpacks") void loadLocalShaders();
+    if (view === "worlds") void loadWorlds();
   }, [view, active?.id, modSort, shaderSort]);
+
+  const loadWorlds = async () => { if (!active) return; setWorldBusy(true); try { setWorlds(await invoke<WorldInfo[]>("list_instance_worlds", { id: active.id })); } catch (e) { setNotice(String(e)); } finally { setWorldBusy(false); } };
+  const importWorld = async () => { if (!active) return; const source = await open({ title: "Імпорт світу Minecraft", multiple: false, filters: [{ name: "Архів світу", extensions: ["zip"] }] }); if (typeof source !== "string") return; setWorldBusy(true); try { setNotice(await invoke<string>("import_instance_world", { id: active.id, source })); await loadWorlds(); } catch (e) { setNotice(String(e)); } finally { setWorldBusy(false); } };
+  const exportWorld = async (world: WorldInfo) => { if (!active) return; const destination = await save({ title: "Експорт світу Minecraft", defaultPath: `${world.name}.zip`, filters: [{ name: "ZIP архів", extensions: ["zip"] }] }); if (!destination) return; try { setNotice(await invoke<string>("export_instance_world", { id: active.id, name: world.name, destination })); } catch (e) { setNotice(String(e)); } };
+  const deleteWorld = async (world: WorldInfo) => { if (!active) return; const ok = await ask(`Видалити світ «${world.name}»? Це не можна скасувати.`, { title: "Видалення світу", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }); if (!ok) return; try { await invoke("delete_instance_world", { id: active.id, name: world.name }); await loadWorlds(); setNotice(`Світ «${world.name}» видалено.`); } catch (e) { setNotice(String(e)); } };
+  useEffect(() => { if (view === "home") void loadWorlds(); }, [view, active?.id]);
+  const addPlayerProfile = async () => { const value = profileToAdd.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 16); if (!value) { setNotice("Вкажи нікнейм із латинських літер, цифр або _."); return; } if (!playerProfiles.includes(value)) setPlayerProfiles(current => [...current, value]); setNick(value); setProfileToAdd(""); try { await invoke<Settings>("save_settings", { nickname: value, memory: ram }); setNotice(`Профіль ${value} активовано.`); } catch (e) { setNotice(String(e)); } };
+  const switchPlayerProfile = async (value: string) => { setNick(value); try { await invoke<Settings>("save_settings", { nickname: value, memory: ram }); setNotice(`Активний профіль: ${value}.`); } catch (e) { setNotice(String(e)); } };
+  const deletePlayerProfile = async () => { if (playerProfiles.length <= 1) { setNotice("Потрібен щонайменше один профіль."); return; } const remaining = playerProfiles.filter(p => p !== nick); setPlayerProfiles(remaining); await switchPlayerProfile(remaining[0]); };
 
   const openFolder = (kind: string) => {
     if (active) invoke("open_instance_folder", { id: active.id, kind }).catch((e) => setNotice(String(e)));
@@ -1189,6 +1211,7 @@ export default function App() {
               </div>
               <div className="view-tabs">
                 <button className={view === "home" ? "on" : ""} onClick={() => setView("home")}>Збірка</button>
+                <button className={view === "worlds" ? "on" : ""} onClick={() => { setView("worlds"); void loadWorlds(); }}>Світи</button>
                 <button className={view === "mods" ? "on" : ""} onClick={() => setView("mods")}>Модифікації ({active.mods})</button>
                 <button className={view === "modrinth" ? "on" : ""} onClick={() => setView("modrinth")}>Modrinth · Моди</button>
                 <button className={view === "shaders" ? "on" : ""} onClick={() => setView("shaders")}>Шейдери</button>
@@ -1219,6 +1242,12 @@ export default function App() {
                   <b>Діагностика</b>
                   <span>Логи та звіти про помилки Minecraft</span>
                 </button>
+                <div className="build-info-panel"><b>Інформація про збірку</b><div className="build-info-grid"><span>Версія Minecraft<strong>{active.version}</strong></span><span>Завантажувач<strong>{active.loader}</strong></span><span>Встановлення<strong>{active.installed ? "Готова до запуску" : "Потрібне завантаження"}</strong></span><span>Моди<strong>{active.mods}</strong></span><span>Ідентифікатор<strong>{active.id}</strong></span><span>Світи<strong>{worlds.length} у збірці</strong></span></div><button className="ghost" onClick={() => { setView("worlds"); void loadWorlds(); }}>Керувати світами <ChevronRight size={15}/></button></div>
+              </div> : view === "worlds" ? <div className="local-mods">
+                <div className="local-mods-head"><b>Світи цієї збірки ({worlds.length})</b><div className="row-actions"><button className="ghost" onClick={() => void importWorld()} disabled={worldBusy || isBusy}><Upload size={15}/> Імпортувати ZIP</button><button className="ghost" onClick={() => openFolder("saves")}><FolderOpen size={15}/> Папка світів</button></div></div>
+                <div className="local-mod-search"><Search size={17}/><input value={worldQuery} onChange={e => setWorldQuery(e.target.value)} placeholder="Пошук світів…" aria-label="Пошук світів"/></div>
+                {worldBusy ? <p className="mod-empty">Завантаження списку світів…</p> : filteredWorlds.length ? filteredWorlds.map(world => <div className="mod-card" key={world.name}><div className="mod-icon"><House size={19}/></div><div className="mod-info"><b>{world.name}</b><small>{(world.size_bytes / 1024 / 1024).toFixed(1)} MB · папка saves</small></div><button className="ghost" onClick={() => void exportWorld(world)} title="Експортувати світ"><Download size={16}/></button><button className="icon remove-mod" onClick={() => void deleteWorld(world)} title="Видалити світ"><X size={17}/></button></div>) : <p className="mod-empty">{worlds.length ? "За цим запитом світів не знайдено." : "У цій збірці ще немає світів."}</p>}
+                <p className="lead shader-note">Імпорт приймає ZIP-архів одного світу з кореневою папкою. Якщо світ із такою назвою вже існує, імпорт буде зупинено без перезапису.</p>
               </div> : view === "modrinth" ? <div className="modrinth">
                 {active.loader === "Vanilla" ? <p className="lead">Modrinth-моди потребують Fabric, Forge або NeoForge. Створи збірку з одним із цих завантажувачів.</p> : <>
                   <form className="mod-search" onSubmit={(e) => { e.preventDefault(); void searchMods(); }}>
@@ -1473,6 +1502,14 @@ export default function App() {
                     <X size={18} />
                   </button>
                 </div>
+                <div className="window-settings">
+                  <b>Локальні профілі гравців</b>
+                  <small>Це офлайн-ніки для запуску Minecraft. Вхід у Microsoft не потрібен.</small>
+                  <label className="field">Активний профіль<select value={nick} onChange={e => void switchPlayerProfile(e.target.value)}>{Array.from(new Set([...playerProfiles, nick])).map(profile => <option key={profile} value={profile}>{profile}</option>)}</select></label>
+                  <div className="profile-manage-row"><input value={profileToAdd} maxLength={16} onChange={e => setProfileToAdd(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))} placeholder="Новий нікнейм"/><button className="ghost" onClick={() => void addPlayerProfile()} disabled={!profileToAdd.trim()}>Додати</button></div>
+                  <small>Збережено профілів: {new Set([...playerProfiles, nick]).size}. Видалення прибирає профіль зі списку лаунчера, але не видаляє його світи чи файли Minecraft.</small>
+                  <button className="ghost" onClick={() => void deletePlayerProfile()} disabled={playerProfiles.length <= 1}>Видалити активний профіль зі списку</button>
+                </div>
                 <label className="field">
                   Оперативна пам'ять: <b>{ram} GB</b>
                   <input type="range" min={2} max={16} value={ram} onChange={(e) => setRam(Number(e.target.value))} />
@@ -1536,7 +1573,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.6.8 · локальний профіль (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.6.11 · локальні профілі (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово

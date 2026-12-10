@@ -347,6 +347,126 @@ fn open_instance_folder(app: AppHandle, id: String, kind: String) -> Result<(), 
     open_in_explorer(&path)
 }
 
+
+fn valid_world_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 240 && !name.contains('/') && !name.contains('\\') && !name.contains(':')
+        && !name.chars().any(|c| c.is_control())
+        && matches!(std::path::Path::new(name).components().next(), Some(std::path::Component::Normal(_)))
+        && std::path::Path::new(name).components().count() == 1
+}
+
+#[derive(serde::Serialize)]
+struct WorldInfo { name: String, size_bytes: u64 }
+
+#[tauri::command]
+fn list_instance_worlds(app: AppHandle, id: String) -> Result<Vec<WorldInfo>, String> {
+    let item = store::find_instance(&app, &id)?;
+    let saves = store::instance_dir(&app, &item)?.join("saves");
+    std::fs::create_dir_all(&saves).map_err(e2s)?;
+    let mut worlds = Vec::new();
+    for entry in std::fs::read_dir(&saves).map_err(e2s)? {
+        let entry = entry.map_err(e2s)?;
+        if !entry.file_type().map_err(e2s)?.is_dir() { continue; }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let mut size_bytes = 0u64;
+        for file in walkdir::WalkDir::new(entry.path()).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
+            size_bytes = size_bytes.saturating_add(file.metadata().map(|m| m.len()).unwrap_or(0));
+        }
+        worlds.push(WorldInfo { name, size_bytes });
+    }
+    worlds.sort_by(|a,b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(worlds)
+}
+
+#[tauri::command]
+fn delete_instance_world(app: AppHandle, id: String, name: String) -> Result<(), String> {
+    if !valid_world_name(&name) { return Err("Некоректна назва світу".into()); }
+    let item = store::find_instance(&app, &id)?;
+    let path = store::instance_dir(&app, &item)?.join("saves").join(&name);
+    if !path.is_dir() { return Err("Світ не знайдено".into()); }
+    std::fs::remove_dir_all(path).map_err(e2s)
+}
+
+#[tauri::command]
+fn export_instance_world(app: AppHandle, id: String, name: String, destination: String) -> Result<String, String> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    if !valid_world_name(&name) { return Err("Некоректна назва світу".into()); }
+    let item = store::find_instance(&app, &id)?;
+    let source = store::instance_dir(&app, &item)?.join("saves").join(&name);
+    if !source.is_dir() { return Err("Світ не знайдено".into()); }
+    let file = std::fs::File::create(&destination).map_err(e2s)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for entry in walkdir::WalkDir::new(&source).into_iter().filter_map(Result::ok) {
+        let path = entry.path();
+        let relative = path.strip_prefix(&source).map_err(e2s)?;
+        if relative.as_os_str().is_empty() { continue; }
+        let name_in_zip = format!("{}/{}", name, relative.to_string_lossy().replace('\\', "/"));
+        if entry.file_type().is_dir() { zip.add_directory(name_in_zip, options).map_err(e2s)?; }
+        else if entry.file_type().is_file() {
+            zip.start_file(name_in_zip, options).map_err(e2s)?;
+            let mut input = std::fs::File::open(path).map_err(e2s)?;
+            std::io::copy(&mut input, &mut zip).map_err(e2s)?;
+        }
+    }
+    zip.finish().map_err(e2s)?;
+    Ok(format!("Світ «{name}» експортовано."))
+}
+
+#[tauri::command]
+fn import_instance_world(app: AppHandle, id: String, source: String) -> Result<String, String> {
+    use std::io;
+    let item = store::find_instance(&app, &id)?;
+    let saves = store::instance_dir(&app, &item)?.join("saves");
+    std::fs::create_dir_all(&saves).map_err(e2s)?;
+    let file = std::fs::File::open(&source).map_err(e2s)?;
+    let mut archive = zip::ZipArchive::new(file).map_err(e2s)?;
+    let mut root_name: Option<String> = None;
+    let mut total_size = 0u64;
+    let mut has_level_dat = false;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(e2s)?;
+        let Some(enclosed) = entry.enclosed_name() else { return Err("ZIP містить небезпечний шлях.".into()); };
+        let parts: Vec<_> = enclosed.components().filter_map(|c| if let std::path::Component::Normal(v)=c { Some(v.to_string_lossy().to_string()) } else { None }).collect();
+        if parts.is_empty() { continue; }
+        let top = parts[0].clone();
+        if !valid_world_name(&top) { return Err("Некоректна назва світу в архіві.".into()); }
+        if root_name.as_ref().is_some_and(|r| r != &top) { return Err("ZIP має містити один світ в одній кореневій папці.".into()); }
+        root_name = Some(top);
+        if parts.len() == 2 && parts[1].eq_ignore_ascii_case("level.dat") { has_level_dat = true; }
+        if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) { return Err("ZIP містить символічне посилання, імпорт заборонено.".into()); }
+        total_size = total_size.saturating_add(entry.size());
+        if total_size > 8 * 1024 * 1024 * 1024 { return Err("Розмір світу в архіві перевищує ліміт 8 ГБ.".into()); }
+    }
+    let name = root_name.ok_or("Архів не містить папки світу")?;
+    if !has_level_dat { return Err("Не знайдено level.dat. Вибери ZIP, створений експортом світу Minecraft.".into()); }
+    let destination = saves.join(&name);
+    if destination.exists() { return Err(format!("Світ «{name}» уже існує в цій збірці.")); }
+    std::fs::create_dir_all(&destination).map_err(e2s)?;
+    let extraction = (|| -> Result<(), String> {
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(e2s)?;
+            let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else { return Err("ZIP містить небезпечний шлях.".into()); };
+            let mut components = enclosed.components();
+            let _root = components.next();
+            let relative: std::path::PathBuf = components.filter_map(|c| if let std::path::Component::Normal(v)=c { Some(v) } else { None }).collect();
+            if relative.as_os_str().is_empty() { continue; }
+            if relative.components().count() != enclosed.components().count().saturating_sub(1) { return Err("ZIP містить небезпечний шлях.".into()); }
+            let target = destination.join(&relative);
+            if entry.is_dir() { std::fs::create_dir_all(&target).map_err(e2s)?; }
+            else {
+                if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(e2s)?; }
+                let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(e2s)?;
+                io::copy(&mut entry, &mut output).map_err(e2s)?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = extraction { let _ = std::fs::remove_dir_all(&destination); return Err(error); }
+    Ok(format!("Світ «{name}» імпортовано."))
+}
+
 #[tauri::command]
 fn open_launcher_folder(app: AppHandle) -> Result<(), String> {
     open_in_explorer(&store::data_dir(&app)?)
@@ -602,6 +722,10 @@ pub fn run() {
             install_instance,
             launch_instance,
             open_instance_folder,
+            list_instance_worlds,
+            delete_instance_world,
+            export_instance_world,
+            import_instance_world,
             open_launcher_folder,
             export_pack,
             import_pack,
