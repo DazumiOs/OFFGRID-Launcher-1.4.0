@@ -228,6 +228,11 @@ export default function App() {
   const [worldBusy, setWorldBusy] = useState(false);
   const [playerProfiles, setPlayerProfiles] = useState<string[]>(() => { try { const parsed = JSON.parse(localStorage.getItem("offgrid.player-profiles") || "[]"); return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []; } catch { return []; } });
   const [profileToAdd, setProfileToAdd] = useState("");
+  type PlayerProfileData = { skinImage: string; skinLabel: string; memory: number; favoriteBuildId: string };
+  const [profileData, setProfileData] = useState<Record<string, PlayerProfileData>>(() => {
+    try { const value = JSON.parse(localStorage.getItem("offgrid.profile-data") || "{}"); return value && typeof value === "object" ? value : {}; } catch { return {}; }
+  });
+  const [settingsTab, setSettingsTab] = useState<"profiles" | "minecraft" | "java" | "interface" | "skins" | "maintenance">("profiles");
   const [instanceQuery, setInstanceQuery] = useState("");
   const [instanceSort, setInstanceSort] = useState("recent");
   const [recentBuildIds, setRecentBuildIds] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("offgrid.recent-builds") || "[]"); } catch { return []; } });
@@ -309,6 +314,10 @@ export default function App() {
   }, [localResourcepacks, localResourcepackQuery]);
   const filteredWorlds = useMemo(() => { const q = worldQuery.trim().toLocaleLowerCase(); return worlds.filter(w => !q || w.name.toLocaleLowerCase().includes(q)); }, [worlds, worldQuery]);
   useEffect(() => { localStorage.setItem("offgrid.player-profiles", JSON.stringify(playerProfiles)); }, [playerProfiles]);
+  useEffect(() => { localStorage.setItem("offgrid.profile-data", JSON.stringify(profileData)); }, [profileData]);
+  const updateActiveProfile = (patch: Partial<PlayerProfileData>) => {
+    setProfileData(current => ({ ...current, [nick]: { skinImage: current[nick]?.skinImage ?? skinImage, skinLabel: current[nick]?.skinLabel ?? skinLabel, memory: current[nick]?.memory ?? ram, favoriteBuildId: current[nick]?.favoriteBuildId ?? "", ...patch } }));
+  };
   const isRunning = !!active && running.includes(active.id);
 
   useEffect(() => {
@@ -373,6 +382,7 @@ export default function App() {
         setNick(s.nickname);
         setPlayerProfiles((current) => current.includes(s.nickname) ? current : [...current, s.nickname]);
         setRam(s.memory);
+        setProfileData(current => current[s.nickname] ? current : ({ ...current, [s.nickname]: { skinImage: localStorage.getItem("offgrid.skin.image") || "", skinLabel: localStorage.getItem("offgrid.skin.label") || "", memory: s.memory, favoriteBuildId: "" } }));
         setWindowWidth(Math.max(1160, s.window_width ?? 1160));
         setWindowHeight(Math.max(780, s.window_height ?? 780));
         setFullscreen(s.fullscreen ?? false);
@@ -415,6 +425,7 @@ export default function App() {
       const s = await invoke<Settings>("save_settings", { nickname: nick, memory: ram });
       setNick(s.nickname);
       setPlayerProfiles((current) => current.includes(s.nickname) ? current : [...current, s.nickname]);
+      setProfileData(current => ({ ...current, [s.nickname]: { skinImage, skinLabel, memory: ram, favoriteBuildId: current[s.nickname]?.favoriteBuildId || "" } }));
       return true;
     } catch (e) {
       setNotice(String(e));
@@ -554,6 +565,7 @@ export default function App() {
       localStorage.setItem("offgrid.skin.image", pngDataUrl);
       localStorage.setItem("offgrid.skin.label", label);
       setSkinImage(pngDataUrl); setSkinLabel(label);
+      setProfileData(current => ({ ...current, [nick]: { skinImage: pngDataUrl, skinLabel: label, memory: ram, favoriteBuildId: current[nick]?.favoriteBuildId || "" } }));
       setNotice("Скін збережено локально. Під час запуску він буде скопійований у вибрану збірку.");
     } catch (e) {
       setNotice(`Не вдалося зберегти скін: ${String(e)}. Якщо це великий PNG, зменш його розмір.`);
@@ -1202,9 +1214,35 @@ export default function App() {
   const exportWorld = async (world: WorldInfo) => { if (!active) return; const destination = await save({ title: "Експорт світу Minecraft", defaultPath: `${world.name}.zip`, filters: [{ name: "ZIP архів", extensions: ["zip"] }] }); if (!destination) return; try { setNotice(await invoke<string>("export_instance_world", { id: active.id, name: world.name, destination })); } catch (e) { setNotice(String(e)); } };
   const deleteWorld = async (world: WorldInfo) => { if (!active) return; const ok = await ask(`Видалити світ «${world.name}»? Це не можна скасувати.`, { title: "Видалення світу", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }); if (!ok) return; try { await invoke("delete_instance_world", { id: active.id, name: world.name }); await loadWorlds(); setNotice(`Світ «${world.name}» видалено.`); } catch (e) { setNotice(String(e)); } };
   useEffect(() => { if (view === "home") void loadWorlds(); }, [view, active?.id]);
-  const addPlayerProfile = async () => { const value = profileToAdd.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 16); if (!value) { setNotice("Вкажи нікнейм із латинських літер, цифр або _."); return; } if (!playerProfiles.includes(value)) setPlayerProfiles(current => [...current, value]); setNick(value); setProfileToAdd(""); try { await invoke<Settings>("save_settings", { nickname: value, memory: ram }); setNotice(`Профіль ${value} активовано.`); } catch (e) { setNotice(String(e)); } };
-  const switchPlayerProfile = async (value: string) => { setNick(value); try { await invoke<Settings>("save_settings", { nickname: value, memory: ram }); setNotice(`Активний профіль: ${value}.`); } catch (e) { setNotice(String(e)); } };
-  const deletePlayerProfile = async () => { if (playerProfiles.length <= 1) { setNotice("Потрібен щонайменше один профіль."); return; } const remaining = playerProfiles.filter(p => p !== nick); setPlayerProfiles(remaining); await switchPlayerProfile(remaining[0]); };
+  const addPlayerProfile = async () => {
+    const value = profileToAdd.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 16);
+    if (!value) { setNotice("Вкажи нікнейм із латинських літер, цифр або _."); return; }
+    if (playerProfiles.includes(value)) { setNotice("Профіль із таким ніком уже існує."); return; }
+    setProfileData(current => ({ ...current, [value]: { skinImage: "", skinLabel: "", memory: ram, favoriteBuildId: "" } }));
+    setPlayerProfiles(current => [...current, value]); setProfileToAdd("");
+    await switchPlayerProfile(value);
+  };
+  const switchPlayerProfile = async (value: string) => {
+    if (!value || value === nick) return;
+    setProfileData(current => ({ ...current, [nick]: { skinImage, skinLabel, memory: ram, favoriteBuildId: current[nick]?.favoriteBuildId || "" } }));
+    const target = profileData[value];
+    const nextSkin = target?.skinImage || "";
+    const nextLabel = target?.skinLabel || "";
+    const nextRam = target?.memory || 4;
+    setNick(value); setSkinImage(nextSkin); setSkinLabel(nextLabel); setRam(nextRam);
+    if (nextSkin) localStorage.setItem("offgrid.skin.image", nextSkin); else localStorage.removeItem("offgrid.skin.image");
+    if (nextLabel) localStorage.setItem("offgrid.skin.label", nextLabel); else localStorage.removeItem("offgrid.skin.label");
+    if (target?.favoriteBuildId && instances.some(item => item.id === target.favoriteBuildId)) setSelected(target.favoriteBuildId);
+    try { await invoke<Settings>("save_settings", { nickname: value, memory: nextRam }); setNotice(`Активний профіль: ${value}.`); }
+    catch (e) { setNotice(String(e)); }
+  };
+  const deletePlayerProfile = async () => {
+    if (playerProfiles.length <= 1) { setNotice("Потрібен щонайменше один профіль."); return; }
+    const remaining = playerProfiles.filter(p => p !== nick);
+    setPlayerProfiles(remaining);
+    setProfileData(current => { const next = { ...current }; delete next[nick]; return next; });
+    await switchPlayerProfile(remaining[0]);
+  };
 
   const openFolder = (kind: string) => {
     if (active) invoke("open_instance_folder", { id: active.id, kind }).catch((e) => setNotice(String(e)));
@@ -1344,7 +1382,7 @@ export default function App() {
             <div className="skin-manager">
               <div className="skin-manager-head"><div><span className="eyebrow">ПЕРСОНАЛІЗАЦІЯ</span><h1>Керування скіном</h1><p>Завантаж власний PNG або знайди скін за Minecraft-ніком.</p></div><button className="ghost" onClick={() => setView("dashboard")}><House size={15}/> На головну</button></div>
               <div className="skin-manager-grid">
-                <section className="skin-current"><div className="skin-current-preview"><MinecraftSkinViewer skin={skinImage} className="manager-skin-viewer"/></div><b>{skinLabel || (skinImage ? "Поточний скін" : "Стандартний персонаж")}</b><small>{skinImage ? "Збережено локально на цьому ПК" : "Власний скін ще не вибрано"}</small>{skinImage && <button className="ghost" onClick={() => { localStorage.removeItem("offgrid.skin.image"); localStorage.removeItem("offgrid.skin.label"); setSkinImage(""); setSkinLabel(""); setNotice("Повернуто стандартний вигляд."); }}><Trash2 size={14}/> Видалити скін</button>}</section>
+                <section className="skin-current"><div className="skin-current-preview"><MinecraftSkinViewer skin={skinImage} className="manager-skin-viewer"/></div><b>{skinLabel || (skinImage ? "Поточний скін" : "Стандартний персонаж")}</b><small>{skinImage ? "Збережено локально на цьому ПК" : "Власний скін ще не вибрано"}</small>{skinImage && <button className="ghost" onClick={() => { localStorage.removeItem("offgrid.skin.image"); localStorage.removeItem("offgrid.skin.label"); setSkinImage(""); setSkinLabel(""); updateActiveProfile({ skinImage: "", skinLabel: "" }); setNotice("Повернуто стандартний вигляд."); }}><Trash2 size={14}/> Видалити скін</button>}</section>
                 <section className="skin-tools">
                   <div className="skin-tool-block"><h2><Import size={17}/> Завантажити PNG</h2><p>Вибери файл скіна Minecraft. Підтримуються стандартні формати 64×64 та 64×32.</p><label className="play skin-upload"><Import size={15}/> Вибрати PNG<input type="file" accept="image/png,.png" onChange={(e)=>importSkinPng(e.target.files?.[0])}/></label></div>
                   <div className="skin-tool-block"><h2><Search size={17}/> Знайти за ніком</h2><p>Пошук публічного скіна за Minecraft-ніком через mc-heads.net.</p><form className="skin-search-row" onSubmit={(e)=>{e.preventDefault();void searchSkinByNick();}}><input value={skinSearchNick} onChange={(e)=>setSkinSearchNick(e.target.value)} placeholder="Minecraft нікнейм" maxLength={16}/><button className="ghost" type="submit" disabled={skinSearchLoading}>{skinSearchLoading ? "Пошук…" : "Знайти"}</button></form>{skinSearchPreview && <div className="skin-found"><img src={skinSearchPreview} alt="Знайдений скін"/><div><b>Скін знайдено</b><small>{skinSearchNick}</small><button className="play small" onClick={()=>applySkinImage(skinSearchPreview,`Скін ${skinSearchNick}`)}>Застосувати</button></div></div>}</div>
@@ -1653,91 +1691,40 @@ export default function App() {
             )}
 
             {modal === "settings" && (
-              <>
-                <div className="modal-head">
-                  <h2>Налаштування</h2>
-                  <button className="icon" onClick={closeSettings}>
-                    <X size={18} />
-                  </button>
+              <div className="settings-modal">
+                <div className="settings-header">
+                  <div><span className="eyebrow">OFFGRID CONTROL</span><h2>Налаштування</h2></div>
+                  <button className="icon" onClick={closeSettings} title="Закрити"><X size={18}/></button>
                 </div>
-                <div className="window-settings">
-                  <b>Локальні профілі гравців</b>
-                  <small>Це офлайн-ніки для запуску Minecraft. Вхід у Microsoft не потрібен.</small>
-                  <label className="field">Активний профіль<select value={nick} onChange={e => void switchPlayerProfile(e.target.value)}>{Array.from(new Set([...playerProfiles, nick])).map(profile => <option key={profile} value={profile}>{profile}</option>)}</select></label>
-                  <div className="profile-manage-row"><input value={profileToAdd} maxLength={16} onChange={e => setProfileToAdd(e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))} placeholder="Новий нікнейм"/><button className="ghost" onClick={() => void addPlayerProfile()} disabled={!profileToAdd.trim()}>Додати</button></div>
-                  <small>Збережено профілів: {new Set([...playerProfiles, nick]).size}. Видалення прибирає профіль зі списку лаунчера, але не видаляє його світи чи файли Minecraft.</small>
-                  <button className="ghost" onClick={() => void deletePlayerProfile()} disabled={playerProfiles.length <= 1}>Видалити активний профіль зі списку</button>
+                <div className="settings-layout">
+                  <nav className="settings-nav" aria-label="Категорії налаштувань">
+                    {([ ["profiles","Профілі"], ["minecraft","Minecraft"], ["java","Java"], ["interface","Інтерфейс"], ["skins","Скіни"], ["maintenance","Обслуговування"] ] as const).map(([id,label]) => <button key={id} className={settingsTab===id?"on":""} onClick={()=>setSettingsTab(id)}>{label}</button>)}
+                  </nav>
+                  <div className="settings-content">
+                    {settingsTab === "profiles" && <>
+                      <section className="settings-section"><h3>Локальні профілі гравців</h3><p>Офлайн-ніки для запуску Minecraft. Вхід у Microsoft не потрібен. Кожен профіль має власний скін, пам'ять та улюблену збірку.</p>
+                        <label className="field">Активний профіль<select value={nick} onChange={e=>void switchPlayerProfile(e.target.value)}>{Array.from(new Set([...playerProfiles,nick])).map(profile=><option key={profile} value={profile}>{profile}</option>)}</select></label>
+                        <div className="profile-manage-row"><input value={profileToAdd} maxLength={16} onChange={e=>setProfileToAdd(e.target.value.replace(/[^a-zA-Z0-9_]/g,""))} placeholder="Новий нікнейм"/><button className="ghost" onClick={()=>void addPlayerProfile()} disabled={!profileToAdd.trim()}>Додати</button></div>
+                        <small>Збережено профілів: {new Set([...playerProfiles,nick]).size}. Видалення профілю не видаляє його світи або файли Minecraft.</small>
+                        <button className="ghost danger-outline" onClick={()=>void deletePlayerProfile()} disabled={playerProfiles.length<=1}>Видалити активний профіль</button>
+                      </section>
+                      <section className="settings-section"><h3>Персоналізація профілю</h3>
+                        <div className="profile-skin-row"><div className="profile-skin-thumb">{skinImage ? <img src={skinImage} alt="Скін профілю"/> : <UserRound size={28}/>}</div><div><b>{skinLabel || "Стандартний скін"}</b><small>{skinImage ? "Скін збережений окремо для цього профілю" : "Для профілю ще не вибрано власний скін"}</small><button className="ghost" onClick={()=>{setModal(null);setView("skins");}}>Керувати скіном</button></div></div>
+                        <label className="field">Оперативна пам'ять: <b>{ram} GB</b><input type="range" min={2} max={16} value={ram} onChange={e=>{const v=Number(e.target.value);setRam(v);updateActiveProfile({memory:v});}}/><small>Легкі збірки: 2–4 GB · більшість збірок з модами: 4–6 GB · важкі модпаки: 8–10 GB.</small></label>
+                        <label className="field">Улюблена збірка<select value={profileData[nick]?.favoriteBuildId || ""} onChange={e=>updateActiveProfile({favoriteBuildId:e.target.value})}><option value="">Не вибрано</option>{instances.map(item=><option key={item.id} value={item.id}>{item.name} · {item.version}</option>)}</select><small>Після перемикання профілю лаунчер може швидко перейти до цієї збірки.</small></label>
+                      </section>
+                    </>}
+                    {settingsTab === "minecraft" && <>
+                      <section className="settings-section"><h3>Налаштування Minecraft для вибраної збірки</h3><label className="field">Поле зору: <b>{fov}</b><input type="range" min="30" max="110" value={fov} onChange={e=>setFov(Number(e.target.value))}/></label><label className="field">Чутливість миші: <b>{Math.round(sensitivity*200)}%</b><input type="range" min="0" max="1" step="0.01" value={sensitivity} onChange={e=>setSensitivity(Number(e.target.value))}/></label><label className="field">Мова гри<select value={gameLanguage} onChange={e=>setGameLanguage(e.target.value)}><option value="en_us">English (US)</option><option value="uk_ua">Українська</option><option value="ru_ru">Русский</option><option value="pl_pl">Polski</option><option value="de_de">Deutsch</option><option value="fr_fr">Français</option></select></label><button className="ghost" onClick={saveGameOptions} disabled={!active}>Зберегти налаштування для {active?.name || "збірки"}</button></section>
+                    </>}
+                    {settingsTab === "java" && <section className="settings-section"><h3>Java для Minecraft</h3><p>OffGrid автоматично завантажує потрібну версію Java під час встановлення збірки. Тут можна перевірити вже встановлені середовища.</p><button className="ghost" onClick={()=>void refreshJavaRuntimes()} disabled={javaBusy}>{javaBusy?"Перевіряю Java…":"Перевірити Java"}</button>{javaRuntimes.length===0?<small>Натисни «Перевірити Java», щоб побачити встановлені версії.</small>:<div className="java-runtime-list">{javaRuntimes.map(j=><div className="java-runtime" key={j.major}><span><b>Java {j.major}</b><small>{j.version || j.path}</small></span><b className={j.working?"java-ok":"java-error"}>{j.working?"Працює":"Помилка"}</b></div>)}</div>}</section>}
+                    {settingsTab === "interface" && <section className="settings-section"><h3>Вікно лаунчера</h3><label className="field">Ширина: <b>{windowWidth} px</b><input type="range" min="1160" max="1800" step="20" value={windowWidth} disabled={fullscreen} onChange={e=>setWindowWidth(Number(e.target.value))}/></label><label className="field">Висота: <b>{windowHeight} px</b><input type="range" min="780" max="1200" step="20" value={windowHeight} disabled={fullscreen} onChange={e=>setWindowHeight(Number(e.target.value))}/></label><label className="check"><input type="checkbox" checked={fullscreen} onChange={e=>setFullscreen(e.target.checked)}/> Повноекранний режим</label><label className="check"><input type="checkbox" checked={minimizeToTray} onChange={e=>setMinimizeToTray(e.target.checked)}/> Згортати лаунчер у трей після запуску гри</label><p>Мінімальний розмір вікна — 1160 × 780 px.</p></section>}
+                    {settingsTab === "skins" && <section className="settings-section"><h3>Система скінів</h3><label className="check"><input type="checkbox" checked={skinSystemEnabled} onChange={e=>{setSkinSystemEnabled(e.target.checked);localStorage.setItem("offgrid.skin.enabled",String(e.target.checked));}}/> Увімкнути систему скінів OffGrid</label><label className="check"><input type="checkbox" checked={askBeforeSkinMod} onChange={e=>{setAskBeforeSkinMod(e.target.checked);if(e.target.checked)setAutoInstallSkinMod(false);}}/> Запитувати перед встановленням CustomSkinLoader</label><label className="check"><input type="checkbox" checked={autoInstallSkinMod} onChange={e=>{setAutoInstallSkinMod(e.target.checked);if(e.target.checked)setAskBeforeSkinMod(false);}}/> Автоматично встановлювати CustomSkinLoader</label><p>Скін зберігається окремо для кожного локального профілю. Для видимості скінів іншим гравцям потрібен CustomSkinLoader у відповідних клієнтів.</p></section>}
+                    {settingsTab === "maintenance" && <section className="settings-section"><h3>Обслуговування та діагностика</h3><p>Інструменти для пошуку причин проблем із запуском Minecraft.</p><button className="ghost" onClick={()=>{setModal("diagnostics");if(active)void loadDiagnostics(active.id);}}>Відкрити діагностику активної збірки</button><div className="settings-warning"><b>Резервні копії</b><small>Перед ручним видаленням файлів або модів рекомендується зберігати резервні копії папки збірки.</small></div><button className="uninstall" onClick={async()=>{const ok=await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.",{title:"Видалення OffGrid Launcher",kind:"warning",okLabel:"Видалити лаунчер",cancelLabel:"Скасувати"});if(ok)invoke("uninstall_launcher").catch(e=>setNotice(String(e)));}}>Видалити лаунчер</button><small className="about">OffGrid Launcher 1.6.17 · локальні профілі (без входу в акаунт)</small></section>}
+                  </div>
                 </div>
-                <label className="field">
-                  Оперативна пам'ять: <b>{ram} GB</b>
-                  <input type="range" min={2} max={16} value={ram} onChange={(e) => setRam(Number(e.target.value))} />
-                  <small>Легкі збірки: 2–4 GB · більшість збірок з модами: 4–6 GB · важкі модпаки: 8–10 GB. Не виділяй Minecraft всю доступну RAM — Windows та іншим програмам теж потрібна пам’ять.</small>
-                </label>
-                <div className="window-settings">
-                  <b>Java для Minecraft</b>
-                  <small>OffGrid автоматично завантажує потрібну версію Java під час встановлення збірки. Тут можна перевірити вже встановлені середовища.</small>
-                  <button className="ghost" onClick={() => void refreshJavaRuntimes()} disabled={javaBusy}>
-                    {javaBusy ? "Перевіряю Java…" : "Перевірити Java"}
-                  </button>
-                  {javaRuntimes.length === 0 ? (
-                    <small>Натисни «Перевірити Java», щоб побачити встановлені версії.</small>
-                  ) : (
-                    <div className="java-runtime-list">
-                      {javaRuntimes.map((j) => (
-                        <div className="java-runtime" key={j.major}>
-                          <span><b>Java {j.major}</b><small>{j.version || j.path}</small></span>
-                          <b className={j.working ? "java-ok" : "java-error"}>{j.working ? "Працює" : "Помилка"}</b>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="window-settings">
-                  <b>Вікно лаунчера</b>
-                  <label className="field">
-                    Ширина: <b>{windowWidth} px</b>
-                    <input type="range" min="1160" max="1800" step="20" value={windowWidth} disabled={fullscreen} onChange={(e) => setWindowWidth(Number(e.target.value))} />
-                  </label>
-                  <label className="field">
-                    Висота: <b>{windowHeight} px</b>
-                    <input type="range" min="780" max="1200" step="20" value={windowHeight} disabled={fullscreen} onChange={(e) => setWindowHeight(Number(e.target.value))} />
-                  </label>
-                  <label className="check"><input type="checkbox" checked={fullscreen} onChange={(e) => setFullscreen(e.target.checked)} /> Повноекранний режим</label>
-                  <label className="check"><input type="checkbox" checked={minimizeToTray} onChange={(e) => setMinimizeToTray(e.target.checked)} /> Згортати лаунчер у трей після запуску гри</label>
-                </div>
-                <div className="window-settings">
-                  <b>Налаштування Minecraft для вибраної збірки</b>
-                  <label className="field">Поле зору: <b>{fov}</b><input type="range" min="30" max="110" value={fov} onChange={(e) => setFov(Number(e.target.value))}/></label>
-                  <label className="field">Чутливість миші: <b>{Math.round(sensitivity*200)}%</b><input type="range" min="0" max="1" step="0.01" value={sensitivity} onChange={(e) => setSensitivity(Number(e.target.value))}/></label>
-                  <label className="field">Мова гри<select value={gameLanguage} onChange={(e) => setGameLanguage(e.target.value)}><option value="en_us">English (US)</option><option value="uk_ua">Українська</option><option value="ru_ru">Русский</option><option value="pl_pl">Polski</option><option value="de_de">Deutsch</option><option value="fr_fr">Français</option></select></label>
-                  <button className="ghost save-game" onClick={saveGameOptions} disabled={!active}>Зберегти налаштування гри</button>
-                </div>
-                
-                <div className="window-settings">
-                  <b>Скіни гравців</b>
-                  <label className="check"><input type="checkbox" checked={askBeforeSkinMod} onChange={(e) => { setAskBeforeSkinMod(e.target.checked); if (e.target.checked) setAutoInstallSkinMod(false); }} /> Запитувати перед встановленням моду</label>
-                  <label className="check"><input type="checkbox" checked={autoInstallSkinMod} onChange={(e) => { setAutoInstallSkinMod(e.target.checked); if (e.target.checked) setAskBeforeSkinMod(false); }} /> Автоматично встановлювати CustomSkinLoader</label>
-                  <small>Якщо обидва параметри вимкнені, OffGrid запускатиме гру без автоматичного встановлення моду. Налаштування застосовуються до кожної збірки окремо.</small>
-                  <button className="ghost" onClick={async () => {
-                    try {
-                      const saved = await invoke<Settings>("save_skin_preferences", { askBeforeSkinMod, autoInstallSkinMod });
-                      setAskBeforeSkinMod(saved.ask_before_skin_mod);
-                      setAutoInstallSkinMod(saved.auto_install_skin_mod);
-                      setNotice("Налаштування скінів збережено.");
-                    } catch (e) { setNotice(String(e)); }
-                  }}>Зберегти параметри скінів</button>
-                </div>
-                <button className="uninstall" onClick={async () => {
-                  const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
-                  if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
-                }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.6.12 · локальні профілі (без входу в акаунт)</small>
-                <div className="modal-actions">
-                  <button className="play small" onClick={closeSettings}>
-                    Готово
-                  </button>
-                </div>
-              </>
+                <div className="settings-footer"><span>{notice || "Зміни зберігаються локально на цьому комп’ютері."}</span><button className="play small" onClick={closeSettings}>Зберегти й закрити</button></div>
+              </div>
             )}
 
             {modal === "skinsinstall" && active && (
