@@ -225,6 +225,61 @@ fn create_instance(
     Ok(item)
 }
 
+
+fn copy_instance_directory(source: &std::path::Path, destination: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(destination).map_err(e2s)?;
+    for entry in std::fs::read_dir(source).map_err(e2s)? {
+        let entry = entry.map_err(e2s)?;
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        let kind = entry.file_type().map_err(e2s)?;
+        if kind.is_dir() {
+            copy_instance_directory(&from, &to)?;
+        } else if kind.is_file() {
+            std::fs::copy(&from, &to).map_err(e2s)?;
+        } else {
+            // Skip symlinks and other special entries; instance data should be regular files.
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn rename_instance(app: AppHandle, id: String, name: String) -> Result<Instance, String> {
+    let name: String = name.trim().chars().take(48).collect();
+    if name.is_empty() {
+        return Err("Назва збірки не може бути порожньою.".into());
+    }
+    store::update_instance(&app, &id, |item| item.name = name)?;
+    store::find_instance(&app, &id)
+}
+
+#[tauri::command]
+fn duplicate_instance(app: AppHandle, id: String, name: String) -> Result<Instance, String> {
+    let source_item = store::find_instance(&app, &id)?;
+    let name: String = name.trim().chars().take(48).collect();
+    if name.is_empty() {
+        return Err("Вкажи назву копії збірки.".into());
+    }
+    let mut duplicate = source_item.clone();
+    duplicate.id = store::new_id();
+    duplicate.name = name;
+    let source_dir = store::instance_dir(&app, &source_item)?;
+    let destination_dir = store::instance_dir(&app, &duplicate)?;
+    if destination_dir.exists() {
+        return Err("Папка для копії вже існує. Спробуй ще раз.".into());
+    }
+    if let Err(error) = copy_instance_directory(&source_dir, &destination_dir) {
+        let _ = std::fs::remove_dir_all(&destination_dir);
+        return Err(error);
+    }
+    if let Err(error) = store::add_instance(&app, &duplicate) {
+        let _ = std::fs::remove_dir_all(&destination_dir);
+        return Err(error);
+    }
+    store::find_instance(&app, &duplicate.id)
+}
+
 /// Removes the build with its mods and worlds, and the game files nobody else uses.
 #[tauri::command]
 fn delete_instance(app: AppHandle, id: String) -> Result<(), String> {
@@ -542,6 +597,8 @@ pub fn run() {
             list_instances,
             create_instance,
             delete_instance,
+            rename_instance,
+            duplicate_instance,
             install_instance,
             launch_instance,
             open_instance_folder,

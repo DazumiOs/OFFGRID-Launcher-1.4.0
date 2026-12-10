@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.6.8
+
+- Added build renaming without changing instance files.
+- Added full instance duplication, preserving mods, configs, resource packs, shader packs, saves and other build files.
+- Added safeguards against empty names and partial copies after filesystem errors.
+
 # OffGrid Launcher 1.6.7
 
 - Added per-build diagnostics with the latest Minecraft crash report and latest.log.

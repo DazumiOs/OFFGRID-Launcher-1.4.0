@@ -20,7 +20,7 @@ type ModpackHit = { project_id: string; slug: string; title: string; description
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
-type Modal = null | "diagnostics" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
+type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
 type MainView = "dashboard" | "home" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
@@ -91,6 +91,7 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
 
   const [newName, setNewName] = useState("");
+  const [buildNameInput, setBuildNameInput] = useState("");
   const [newLoader, setNewLoader] = useState("Vanilla");
   const [versions, setVersions] = useState<string[]>([]);
   const [newVersion, setNewVersion] = useState("");
@@ -552,6 +553,35 @@ export default function App() {
       }
       if (imported.instance_id) void download(imported.instance_id);
     } catch (e) { setNotice(`Не вдалося імпортувати посилання: ${String(e)}`); }
+  };
+
+  const openBuildNameDialog = (kind: "rename" | "duplicate") => {
+    if (!active) return;
+    setBuildNameInput(kind === "rename" ? active.name : `${active.name} - копія`);
+    setModal(kind);
+  };
+
+  const submitBuildName = async () => {
+    if (!active || !buildNameInput.trim()) return;
+    setBusy(modal === "rename" ? "rename" : "duplicate");
+    try {
+      const command = modal === "rename" ? "rename_instance" : "duplicate_instance";
+      const result = await invoke<Instance>(command, { id: active.id, name: buildNameInput.trim() });
+      if (modal === "rename") {
+        setInstances((items) => items.map((item) => item.id === result.id ? result : item));
+        setNotice("Назву збірки змінено.");
+      } else {
+        setInstances((items) => [...items, result]);
+        setSelected(result.id);
+        setView("home");
+        setNotice("Копію збірки створено разом із модами, конфігураціями та світами.");
+      }
+      setModal(null);
+    } catch (e) {
+      setNotice(`Не вдалося ${modal === "rename" ? "перейменувати" : "скопіювати"} збірку: ${String(e)}`);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const openDiagnostics = async () => {
@@ -1124,6 +1154,14 @@ export default function App() {
                   <b>Видалити</b>
                   <span>Збірка та її файли</span>
                 </button>
+                <button className="tile" onClick={() => openBuildNameDialog("rename")} disabled={isBusy || isRunning}>
+                  <b>Перейменувати</b>
+                  <span>Змінити назву збірки</span>
+                </button>
+                <button className="tile" onClick={() => openBuildNameDialog("duplicate")} disabled={isBusy || isRunning}>
+                  <b>Створити копію</b>
+                  <span>Копія з модами, конфігами та світами</span>
+                </button>
                 <button className="tile" onClick={() => void openDiagnostics()} disabled={isBusy}>
                   <b>Діагностика</b>
                   <span>Логи та звіти про помилки Minecraft</span>
@@ -1436,7 +1474,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.6.7 · локальний профіль (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.6.8 · локальний профіль (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово
@@ -1507,6 +1545,24 @@ export default function App() {
                 </div>
                 <p className="lead">Скопіюй отримані файли до папки <b>mods</b> цієї збірки. Після цього можна запускати гру.</p>
                 <div className="modal-actions"><button className="ghost" onClick={() => setModal(null)}>Закрити</button><button className="play small" onClick={() => invoke("open_instance_folder", { id: missingModsInstanceId, kind: "mods" }).catch((e) => setNotice(String(e)))}><FolderOpen size={15}/> Відкрити папку модів</button></div>
+              </>
+            )}
+            {(modal === "rename" || modal === "duplicate") && active && (
+              <>
+                <div className="modal-head">
+                  <h2>{modal === "rename" ? "Перейменувати збірку" : "Створити копію збірки"}</h2>
+                  <button className="icon" onClick={() => setModal(null)}><X size={18}/></button>
+                </div>
+                <p className="lead">{modal === "rename" ? "Вкажи нову назву. Файли та налаштування збірки не зміняться." : "Буде створено окрему копію файлів збірки, включно з модами, конфігураціями та світами. Оригінал залишиться без змін."}</p>
+                <label className="field">Назва збірки
+                  <input autoFocus maxLength={48} value={buildNameInput} onChange={(e) => setBuildNameInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void submitBuildName(); }} />
+                </label>
+                <div className="modal-actions">
+                  <button className="ghost" onClick={() => setModal(null)}>Скасувати</button>
+                  <button className="play small" onClick={() => void submitBuildName()} disabled={!buildNameInput.trim() || busy !== null}>
+                    {busy === "duplicate" ? "Копіюю…" : busy === "rename" ? "Зберігаю…" : modal === "rename" ? "Зберегти назву" : "Створити копію"}
+                  </button>
+                </div>
               </>
             )}
             {modal === "diagnostics" && active && (
