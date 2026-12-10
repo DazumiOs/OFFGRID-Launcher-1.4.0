@@ -591,3 +591,35 @@ body { min-width: 780px; }
 .profile-manage-row{display:flex;gap:8px;align-items:center}
 .profile-manage-row input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
 @media(max-width:900px){.build-info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* 1.6.12 compact Modrinth cards and full modpack detail view */
+.modpack-card-compact { align-items:center; min-height:112px; }
+.modpack-card-open { padding:0; border:0; background:transparent; cursor:pointer; flex:0 0 64px; }
+.modpack-card-open > img,.modpack-card-open > .modpack-placeholder { width:64px; height:64px; display:grid; place-items:center; border-radius:9px; object-fit:cover; }
+.modpack-title-link { display:block; width:fit-content; max-width:100%; padding:0; border:0; background:transparent; color:var(--text); font-size:14px; font-weight:700; text-align:left; cursor:pointer; }
+.modpack-title-link:hover { color:var(--green); }
+.modpack-card-compact .modpack-info p { -webkit-line-clamp:2; overflow:hidden; }
+.modpack-detail-modal { width:min(900px,calc(100vw - 40px)); max-height: min(88vh,820px); display:grid; gap:14px; }
+.modpack-detail-hero { display:flex; align-items:center; gap:14px; padding:12px; border:1px solid var(--line); border-radius:11px; background:var(--panel2); }
+.modpack-detail-hero img,.modpack-detail-hero .modpack-placeholder { width:76px; height:76px; flex:0 0 76px; border-radius:10px; object-fit:cover; }
+.modpack-detail-hero h2 { font-size:19px; margin-bottom:5px; }
+.modpack-detail-hero p,.modpack-detail-hero small { color:var(--muted); font-size:12px; }
+.modpack-detail-tabs { display:flex; gap:6px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding-bottom:8px; }
+.modpack-detail-tabs button { padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--muted); cursor:pointer; }
+.modpack-detail-tabs button.on { color:var(--text); border-color:var(--green); background:rgba(85,205,139,.10); }
+.modpack-detail-content { min-height:220px; max-height:46vh; overflow:auto; display:grid; align-content:start; gap:12px; }
+.modpack-description-full { color:var(--text); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.modpack-changelog { border:1px solid var(--line); border-radius:8px; padding:10px; color:var(--muted); font-size:12px; }
+.modpack-changelog p { white-space:pre-wrap; margin-top:8px; }
+.modpack-mod-list,.modpack-version-list { display:grid; gap:6px; }
+.modpack-mod-list > div,.modpack-version-list > div { display:flex; align-items:center; gap:10px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); min-width:0; }
+.modpack-mod-list > div span { overflow-wrap:anywhere; font-size:12px; }
+.modpack-version-list > div { justify-content:space-between; }
+.modpack-version-list > div.selected { border-color:var(--green); }
+.modpack-version-list > div > span { display:grid; gap:4px; min-width:0; }
+.modpack-version-list small { color:var(--muted); font-size:11px; }
+.modpack-gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+.modpack-gallery img { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:9px; border:1px solid var(--line); }
+@media(max-width:700px) { .modpack-detail-modal { width:calc(100vw - 24px); } .modpack-version-list > div { flex-wrap:wrap; } .modpack-card-compact { flex-wrap:wrap; } }
+
+.modal:has(.modpack-detail-modal) { width:min(940px,calc(100vw - 32px)); max-width:calc(100vw - 32px); }

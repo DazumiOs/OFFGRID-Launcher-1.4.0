@@ -1,3 +1,11 @@
+# Changelog
+
+## 1.6.12
+- Reworked Modrinth modpack cards into compact layouts with bounded descriptions and clearer metadata.
+- Added a dedicated modpack details window with description, author, download statistics, mod list, available versions, and gallery tabs.
+- Added direct installation of a selected modpack version from the details window.
+- Kept existing Modrinth search, filters, sharing, and installation flows.
+
 # OffGrid Launcher 1.6.11
 
 - Added a per-build world manager: list, search, open the saves folder, delete, import and export worlds as ZIP archives.

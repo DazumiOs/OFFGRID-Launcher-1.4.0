@@ -34,6 +34,9 @@ pub struct ModpackHit {
 pub struct ModpackDetails {
     project_id: String, version_id: String, title: String, version_name: String,
     minecraft_version: String, loader: String, changelog: String,
+    description: String, author: String, downloads: u64, follows: u64,
+    date_published: String, date_modified: String, version_type: String,
+    gallery: Vec<String>, mods: Vec<String>,
 }
 
 fn client() -> Result<reqwest::Client, String> {
@@ -157,13 +160,60 @@ pub async fn get_details(project_id: &str, version_id: &str) -> Result<ModpackDe
     let loader = version["loaders"].as_array().and_then(|a| a.iter().filter_map(Value::as_str).find_map(|s| match s {
         "fabric" => Some("Fabric"), "forge" => Some("Forge"), "neoforge" => Some("NeoForge"), _ => None
     })).ok_or("У версії модпака немає підтримуваного завантажувача.")?.to_string();
+    let gallery = project["gallery"].as_array().map(|items| items.iter().filter_map(|item| item["url"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let mut author = project["team"].as_str().unwrap_or("Автор Modrinth").to_string();
+    if let Some(team_id) = project["team"].as_str() {
+        if let Ok(team) = get_json(&c, &format!("{API}/team/{team_id}")).await {
+            if let Some(name) = team.as_array().and_then(|a| a.first()).and_then(|m| m["user"]["username"].as_str()) { author = name.to_string(); }
+        }
+    }
+    let mut mods: Vec<String> = Vec::new();
+    if let Some(files) = version["files"].as_array() {
+        if let Some(file) = files.iter().find(|f| f["filename"].as_str().unwrap_or("").to_ascii_lowercase().ends_with(".mrpack")) {
+            if let Some(url) = file["url"].as_str().filter(|u| u.starts_with("https://")) {
+                if let Ok(response) = c.get(url).send().await {
+                  if let Ok(response) = response.error_for_status() {
+                    if let Ok(bytes) = response.bytes().await {
+                        if bytes.len() <= MAX_ARCHIVE {
+                            if let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes.as_ref())) {
+                                if let Ok(mut index) = archive.by_name("modrinth.index.json") {
+                                    let mut raw = String::new();
+                                    if index.read_to_string(&mut raw).is_ok() {
+                                        if let Ok(manifest) = serde_json::from_str::<Value>(&raw) {
+                                            if let Some(entries) = manifest["files"].as_array() {
+                                                for entry in entries {
+                                                    if let Some(path) = entry["path"].as_str() {
+                                                        let lower = path.to_ascii_lowercase();
+                                                        if lower.starts_with("mods/") && lower.ends_with(".jar") {
+                                                            let name = Path::new(path).file_name().and_then(|v| v.to_str()).unwrap_or(path).to_string();
+                                                            mods.push(name);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                  }
+                }
+            }
+        }
+    }
+    mods.sort(); mods.dedup();
     Ok(ModpackDetails {
         project_id: project_id.into(), version_id: version_id.into(),
         title: project["title"].as_str().unwrap_or("Modrinth Modpack").to_string(),
         version_name: version["name"].as_str().or_else(|| version["version_number"].as_str()).unwrap_or("Latest").to_string(),
-        minecraft_version,
-        loader,
-        changelog: version["changelog"].as_str().unwrap_or("").to_string(),
+        minecraft_version, loader, changelog: version["changelog"].as_str().unwrap_or("").to_string(),
+        description: project["body"].as_str().unwrap_or("").to_string(), author,
+        downloads: project["downloads"].as_u64().unwrap_or(0), follows: project["followers"].as_u64().unwrap_or(0),
+        date_published: version["date_published"].as_str().unwrap_or("").to_string(),
+        date_modified: project["updated"].as_str().unwrap_or("").to_string(),
+        version_type: version["version_type"].as_str().unwrap_or("release").to_string(),
+        gallery, mods,
     })
 }
 

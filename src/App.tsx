@@ -18,10 +18,10 @@ type WorldInfo = { name: string; size_bytes: number };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
 type DependencyIssue = { mod_title: string; dependency_title: string; status: string; detail: string };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
-type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string };
+type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string; description: string; author: string; downloads: number; follows: number; date_published: string; date_modified: string; version_type: string; gallery: string[]; mods: string[] };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
 type Progress = { stage: string; done: number; total: number };
-type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackinstall" | "skinsinstall" | "importchoice";
+type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackdetails" | "modpackinstall" | "skinsinstall" | "importchoice";
 type MainView = "dashboard" | "home" | "worlds" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
@@ -153,6 +153,11 @@ export default function App() {
   const [modpackLink, setModpackLink] = useState("");
   const [pendingModpack, setPendingModpack] = useState<ModpackDetails | null>(null);
   const [pendingModpackProject, setPendingModpackProject] = useState<ModpackHit | null>(null);
+  const [modpackDetailTab, setModpackDetailTab] = useState<"description" | "mods" | "versions" | "gallery">("description");
+  const [modpackDetailVersions, setModpackDetailVersions] = useState<ModpackVersionHit[]>([]);
+  const [modpackDetailVersionId, setModpackDetailVersionId] = useState("");
+  const [modpackDetailLoading, setModpackDetailLoading] = useState(false);
+  const [modpackDetailModQuery, setModpackDetailModQuery] = useState("");
   const [installMcVersion, setInstallMcVersion] = useState("");
   const [installLoader, setInstallLoader] = useState("");
   const [installVersionId, setInstallVersionId] = useState("");
@@ -730,6 +735,36 @@ export default function App() {
       setInstallVersionId(versions[0]?.version_id ?? "");
     } catch (e) { setNotice(`Не вдалося отримати версії збірки: ${String(e)}`); }
     finally { setInstallVersionsLoading(false); }
+  };
+
+  const openModpackDetails = async (pack: ModpackHit) => {
+    const first = pack.available_versions[0];
+    if (!first) return;
+    setPendingModpackProject(pack);
+    setPendingModpack(null);
+    setModpackDetailTab("description");
+    setModpackDetailModQuery("");
+    setModpackDetailVersionId(first.version_id);
+    setModpackDetailLoading(true);
+    setModal("modpackdetails");
+    try {
+      const details = await invoke<ModpackDetails>("get_modpack_details", { projectId: pack.project_id, versionId: first.version_id });
+      setPendingModpack(details);
+      const versions = await invoke<ModpackVersionHit[]>("list_modpack_versions", { projectId: pack.project_id, gameVersion: "", loader: "" });
+      setModpackDetailVersions(versions);
+    } catch (e) { setNotice(`Не вдалося завантажити інформацію про збірку: ${String(e)}`); }
+    finally { setModpackDetailLoading(false); }
+  };
+
+  const selectModpackDetailVersion = async (version: ModpackVersionHit) => {
+    if (!pendingModpackProject) return;
+    setModpackDetailVersionId(version.version_id);
+    setModpackDetailLoading(true);
+    try {
+      const details = await invoke<ModpackDetails>("get_modpack_details", { projectId: pendingModpackProject.project_id, versionId: version.version_id });
+      setPendingModpack(details);
+    } catch (e) { setNotice(String(e)); }
+    finally { setModpackDetailLoading(false); }
   };
 
   const openModpackInstall = async (pack: ModpackHit) => {
@@ -1375,9 +1410,9 @@ export default function App() {
                 }}>Скинути фільтри</button>
               </div>
               <div className="modpack-results">
-                {modpackResults.map((pack) => <article className="modpack-card" key={pack.project_id}>
-                  {pack.icon_url ? <img src={pack.icon_url} alt=""/> : <div className="modpack-placeholder"><Blocks size={28}/></div>}
-                  <div className="modpack-info"><b>{pack.title}</b><p>{pack.description}</p><small>{pack.available_versions[0]?.minecraft_version} · {pack.available_versions[0]?.loader} · {pack.available_versions[0]?.name}</small><small>{pack.author} · {pack.downloads.toLocaleString("uk-UA")} завантажень · {pack.follows.toLocaleString("uk-UA")} підписників</small><div className="modpack-tags">{pack.categories.filter(c=>!["fabric","forge","neoforge","quilt"].includes(c)).slice(0,4).map(c=><span key={c}>{c}</span>)}</div></div>
+                {modpackResults.map((pack) => <article className="modpack-card modpack-card-compact" key={pack.project_id}>
+                  <button className="modpack-card-open" title={`Детальніше про ${pack.title}`} onClick={()=>void openModpackDetails(pack)}>{pack.icon_url ? <img src={pack.icon_url} alt=""/> : <div className="modpack-placeholder"><Blocks size={28}/></div>}</button>
+                  <div className="modpack-info"><button className="modpack-title-link" onClick={()=>void openModpackDetails(pack)}>{pack.title}</button><p>{pack.description}</p><small>{pack.available_versions[0]?.name} · Minecraft {pack.available_versions[0]?.minecraft_version} · {pack.available_versions[0]?.loader}</small><small>{pack.downloads.toLocaleString("uk-UA")} завантажень · Оновлено {new Date(pack.date_modified).toLocaleDateString("uk-UA")}</small></div>
                   <div className="modpack-actions"><button className="play small" disabled={isBusy || !pack.available_versions.length} onClick={()=>void openModpackInstall(pack)}><Download size={15}/> Встановити</button><button className="ghost" disabled={!pack.available_versions.length} onClick={()=>makeModpackLink(pack.project_id,pack.available_versions[0].version_id)}><Share2 size={15}/> Поділитися</button></div>
                 </article>)}
                 {!modpackResults.length && !modpackLoading && <p className="mod-empty">Збірок не знайдено. Спробуй змінити фільтри.</p>}
@@ -1573,7 +1608,7 @@ export default function App() {
                   const ok = await ask("Видалити OffGrid Launcher з цього комп’ютера? Файли збірок і світи залишаться в папці даних.", { title: "Видалення OffGrid Launcher", kind: "warning", okLabel: "Видалити лаунчер", cancelLabel: "Скасувати" });
                   if (ok) invoke("uninstall_launcher").catch((e) => setNotice(String(e)));
                 }}>Видалити лаунчер</button>
-                <small className="about">OffGrid Launcher 1.6.11 · локальні профілі (без входу в акаунт)</small>
+                <small className="about">OffGrid Launcher 1.6.12 · локальні профілі (без входу в акаунт)</small>
                 <div className="modal-actions">
                   <button className="play small" onClick={closeSettings}>
                     Готово
@@ -1624,6 +1659,36 @@ export default function App() {
                   <button className="play small" disabled={isBusy || installVersionsLoading || !installVersionId} onClick={()=>void installModpack(pendingModpackProject.project_id,installVersionId)}><Download size={15}/> Встановити збірку</button>
                 </div>
               </>
+            )}
+            {modal === "modpackdetails" && pendingModpackProject && (
+              <div className="modpack-detail-modal">
+                <div className="modal-head"><h2>Інформація про збірку</h2><button className="icon" onClick={()=>setModal(null)}><X size={18}/></button></div>
+                <div className="modpack-detail-hero">
+                  {pendingModpackProject.icon_url ? <img src={pendingModpackProject.icon_url} alt=""/> : <div className="modpack-placeholder"><Blocks size={30}/></div>}
+                  <div><h2>{pendingModpackProject.title}</h2><p>Автор: {pendingModpack?.author || pendingModpackProject.author}</p><small>{pendingModpackProject.downloads.toLocaleString("uk-UA")} завантажень · {pendingModpackProject.follows.toLocaleString("uk-UA")} підписників</small></div>
+                </div>
+                <div className="modpack-detail-tabs">
+                  <button className={modpackDetailTab==="description"?"on":""} onClick={()=>setModpackDetailTab("description")}>Опис</button>
+                  <button className={modpackDetailTab==="mods"?"on":""} onClick={()=>setModpackDetailTab("mods")}>Моди ({pendingModpack?.mods.length ?? 0})</button>
+                  <button className={modpackDetailTab==="versions"?"on":""} onClick={()=>setModpackDetailTab("versions")}>Версії ({modpackDetailVersions.length})</button>
+                  <button className={modpackDetailTab==="gallery"?"on":""} onClick={()=>setModpackDetailTab("gallery")}>Скріншоти ({pendingModpack?.gallery.length ?? 0})</button>
+                </div>
+                <div className="modpack-detail-content">
+                  {modpackDetailLoading && <p className="mod-empty">Завантаження інформації…</p>}
+                  {!modpackDetailLoading && modpackDetailTab==="description" && <>
+                    <div className="chips"><span className="chip">Minecraft {pendingModpack?.minecraft_version || pendingModpackProject.available_versions[0]?.minecraft_version}</span><span className="chip">{pendingModpack?.loader || pendingModpackProject.available_versions[0]?.loader}</span><span className="chip">{pendingModpack?.version_type || "release"}</span></div>
+                    <div className="modpack-description-full">{pendingModpack?.description || pendingModpackProject.description || "Автор не додав опис."}</div>
+                    {pendingModpack?.changelog && <details className="modpack-changelog"><summary>Зміни у вибраній версії</summary><p>{pendingModpack.changelog}</p></details>}
+                  </>}
+                  {!modpackDetailLoading && modpackDetailTab==="mods" && <>
+                    <input value={modpackDetailModQuery} onChange={e=>setModpackDetailModQuery(e.target.value)} placeholder="Пошук модів у збірці…"/>
+                    <div className="modpack-mod-list">{(pendingModpack?.mods || []).filter(name=>name.toLowerCase().includes(modpackDetailModQuery.toLowerCase())).map(name=><div key={name}><Blocks size={14}/><span>{name}</span></div>)}{!pendingModpack?.mods.length && <p className="mod-empty">Список модів не вдалося отримати з маніфесту цієї версії.</p>}</div>
+                  </>}
+                  {!modpackDetailLoading && modpackDetailTab==="versions" && <div className="modpack-version-list">{modpackDetailVersions.map(version=><div className={modpackDetailVersionId===version.version_id?"selected":""} key={`${version.version_id}-${version.minecraft_version}-${version.loader}`}><span><b>{version.name}</b><small>Minecraft {version.minecraft_version} · {version.loader} · {new Date(version.date_published).toLocaleDateString("uk-UA")}</small></span><button className="ghost" onClick={()=>void selectModpackDetailVersion(version)}>{modpackDetailVersionId===version.version_id?"Обрано":"Переглянути"}</button><button className="play small" disabled={isBusy} onClick={()=>void installModpack(pendingModpackProject.project_id,version.version_id)}><Download size={14}/> Встановити</button></div>)}</div>}
+                  {!modpackDetailLoading && modpackDetailTab==="gallery" && <div className="modpack-gallery">{(pendingModpack?.gallery || []).map((url,i)=><img key={`${url}-${i}`} src={url} alt={`Скріншот ${i+1}`}/ >)}{!pendingModpack?.gallery.length && <p className="mod-empty">Автор не додав скриншоти до цієї збірки.</p>}</div>}
+                </div>
+                <div className="modal-actions"><button className="ghost" onClick={()=>makeModpackLink(pendingModpackProject.project_id,modpackDetailVersionId || pendingModpackProject.available_versions[0]?.version_id)}>Поділитися</button><button className="play small" disabled={isBusy || !modpackDetailVersionId} onClick={()=>void installModpack(pendingModpackProject.project_id,modpackDetailVersionId)}><Download size={15}/> Встановити вибрану версію</button></div>
+              </div>
             )}
             {modal === "modpackpreview" && pendingModpack && (
               <>

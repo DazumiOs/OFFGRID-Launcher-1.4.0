@@ -1,4 +1,4 @@
-# OffGrid Launcher 1.6.11
+# OffGrid Launcher 1.6.12
 
 # OffGrid Launcher 1.0.4
 
@@ -39,3 +39,9 @@ Browse Modrinth modpacks, filter by Minecraft version, loader, category, and pop
 
 ### Skin manager (1.3.9)
 Local PNG skins are stored in this Windows user profile's WebView storage, not uploaded to an OffGrid account. The manager accepts 64×64 and legacy 64×32 PNG files. Public nickname lookup currently uses mc-heads.net. This is a texture preview, not yet a fully rendered 3D player model. Skin sharing between offline players and a hosted OffGrid Skin Service are not implemented yet.
+
+
+## 1.6.12
+- Compact Modrinth modpack catalog cards with short descriptions, latest version, download count and update date.
+- Dedicated modpack details window: description, author, mod list, versions and screenshots.
+- Install a specific modpack version directly from its details window.
