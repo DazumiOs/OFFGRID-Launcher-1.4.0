@@ -579,3 +579,5 @@ body { min-width: 780px; }
 
 /* Advanced build actions remain compact on narrow launcher windows. */
 .actions .tile { min-width: 0; }
+
+.instance-search,.instance-sort{width:100%;margin:5px 0;padding:8px 10px;background:#15171b;border:1px solid #292c32;border-radius:8px;color:inherit;font:inherit;font-size:12px;outline:none}.instance-search:focus,.instance-sort:focus{border-color:#6d7582}

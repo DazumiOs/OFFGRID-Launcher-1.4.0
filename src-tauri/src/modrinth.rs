@@ -672,3 +672,171 @@ pub fn remove_modrinth_shader(app: AppHandle, id: String, project_id: String) ->
     }
     write_shader_manifest(&dir,&manifest)
 }
+
+
+// Resource packs use the same safe Modrinth download and manifest flow as shader packs.
+// Shader packs are Modrinth projects of type "shader", installed as ZIP files
+// in the instance's resourcepacks directory (not as mods in /mods).
+fn resourcepack_manifest_path(dir: &Path) -> std::path::PathBuf { dir.join(".offgrid-resourcepacks.json") }
+fn read_resourcepack_manifest(dir: &Path) -> HashMap<String, Vec<String>> {
+    fs::read(resourcepack_manifest_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+fn write_resourcepack_manifest(dir: &Path, data: &HashMap<String, Vec<String>>) -> Result<(), String> {
+    let path = resourcepack_manifest_path(dir);
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(data).map_err(e2s)?).map_err(e2s)?;
+    fs::rename(tmp, path).map_err(e2s)
+}
+fn safe_resourcepack_filename(name: &str) -> Result<(), String> {
+    let p = Path::new(name);
+    if p.file_name().and_then(|x| x.to_str()) != Some(name) || name.contains("..") || !name.to_ascii_lowercase().ends_with(".zip") {
+        return Err("Modrinth повернув некоректну назву ресурспака.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn search_modrinth_resourcepacks(
+    app: AppHandle, id: String, query: String, sort: String, offset: u32
+) -> Result<Vec<ModrinthHit>, String> {
+    let item = find_instance(&app, &id)?;
+    let q = query.trim();
+    if q.len() > 100 { return Err("Пошуковий запит задовгий.".into()); }
+    let sort_key = match sort.as_str() {
+        "downloads" => "downloads", "follows" => "follows", "newest" => "newest",
+        "updated" => "updated", _ => "relevance",
+    };
+    let facets = json!([["project_type:resourcepack"],[format!("versions:{}", item.version)]]).to_string();
+    let c = client()?;
+    let offset_text = offset.min(10000).to_string();
+    let mut request = c.get(format!("{API}/search"))
+        .query(&[("facets", facets.as_str()), ("index", sort_key), ("limit", "30"), ("offset", offset_text.as_str())]);
+    if !q.is_empty() { request = request.query(&[("query", q)]); }
+    let value: Value = request.send().await.map_err(e2s)?.error_for_status().map_err(e2s)?.json().await.map_err(e2s)?;
+    let dir = instance_dir(&app, &item)?.join("resourcepacks");
+    fs::create_dir_all(&dir).map_err(e2s)?;
+    let installed = read_resourcepack_manifest(&dir);
+    let names: Vec<String> = fs::read_dir(&dir).ok().into_iter().flatten().filter_map(Result::ok)
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect();
+    let hits = value["hits"].as_array().ok_or("Modrinth повернув некоректну відповідь")?;
+    Ok(hits.iter().filter_map(|h| {
+        let project_id = h["project_id"].as_str()?.to_string();
+        let slug = h["slug"].as_str()?.to_string();
+        let manual = names.iter().any(|n| n.contains(&slug.to_ascii_lowercase()));
+        Some(ModrinthHit {
+            installed: installed.contains_key(&project_id) || manual,
+            project_id, slug,
+            title: h["title"].as_str()?.to_string(),
+            description: h["description"].as_str().unwrap_or("").to_string(),
+            icon_url: h["icon_url"].as_str().map(str::to_string),
+            downloads: h["downloads"].as_u64().unwrap_or(0),
+            follows: h["follows"].as_u64().unwrap_or(0),
+            author: h["author"].as_str().unwrap_or("").to_string(),
+            date_published: h["date_created"].as_str().unwrap_or("").to_string(),
+            date_modified: h["date_modified"].as_str().unwrap_or("").to_string(),
+        })
+    }).collect())
+}
+
+#[tauri::command]
+pub async fn install_modrinth_resourcepack(app: AppHandle, id: String, project_id: String) -> Result<String, String> {
+    if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
+    let item = find_instance(&app, &id)?;
+    let c = client()?;
+    let gv = json!([item.version]).to_string();
+    let versions: Value = c.get(format!("{API}/project/{project_id}/version"))
+        .query(&[("game_versions", gv.as_str())])
+        .send().await.map_err(e2s)?.error_for_status().map_err(e2s)?.json().await.map_err(e2s)?;
+    let version = versions.as_array().and_then(|a| a.first()).ok_or("Немає сумісної версії ресурспака для цієї версії Minecraft.")?;
+    let file = version["files"].as_array().and_then(|a| a.iter().find(|f| f["primary"].as_bool()==Some(true)).or_else(|| a.first())).ok_or("Файл ресурспака не знайдено")?;
+    let name = file["filename"].as_str().ok_or("Файл ресурспака без назви")?;
+    safe_resourcepack_filename(name)?;
+    let url = file["url"].as_str().ok_or("Файл ресурспака без URL")?;
+    if !url.starts_with("https://") { return Err("Modrinth повернув небезпечне посилання.".into()); }
+    if file["size"].as_u64().unwrap_or(0) > MAX_FILE as u64 { return Err("Шейдерпак перевищує ліміт 512 MB.".into()); }
+    let dir = instance_dir(&app, &item)?.join("resourcepacks");
+    fs::create_dir_all(&dir).map_err(e2s)?;
+    let target = dir.join(name);
+    if !target.exists() {
+        let bytes = c.get(url).send().await.map_err(e2s)?.error_for_status().map_err(e2s)?.bytes().await.map_err(e2s)?;
+        if bytes.len() > MAX_FILE { return Err("Шейдерпак перевищує ліміт 512 MB.".into()); }
+        if let Some(expected) = file["hashes"]["sha1"].as_str() {
+            let got = format!("{:x}", sha1::Sha1::digest(&bytes));
+            if !got.eq_ignore_ascii_case(expected) { return Err("Перевірка SHA-1 ресурспака не пройдена.".into()); }
+        }
+        let tmp = target.with_extension("zip.offgrid-tmp");
+        fs::write(&tmp, &bytes).map_err(e2s)?;
+        fs::rename(tmp, &target).map_err(e2s)?;
+    }
+    let mut manifest = read_resourcepack_manifest(&dir);
+    manifest.entry(project_id).or_default().push(name.to_string());
+    write_resourcepack_manifest(&dir, &manifest)?;
+    Ok(format!("Шейдерпак «{name}» встановлено. Для використання потрібен сумісний resource pack support (наприклад Iris або OptiFine)."))
+}
+
+#[tauri::command]
+pub fn list_instance_resourcepacks(app: AppHandle, id: String) -> Result<Vec<LocalMod>, String> {
+    let item = find_instance(&app, &id)?;
+    let dir = instance_dir(&app, &item)?.join("resourcepacks");
+    fs::create_dir_all(&dir).map_err(e2s)?;
+    let mut out=Vec::new();
+    for entry in fs::read_dir(&dir).map_err(e2s)? {
+        let e=entry.map_err(e2s)?;
+        if !e.file_type().map_err(e2s)?.is_file() { continue; }
+        let name=e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || !(name.to_ascii_lowercase().ends_with(".zip") || name.to_ascii_lowercase().ends_with(".zip.disabled")) { continue; }
+        out.push(LocalMod { enabled:name.to_ascii_lowercase().ends_with(".zip"), size:e.metadata().map_err(e2s)?.len(), filename:name });
+    }
+    out.sort_by(|a,b| a.filename.to_lowercase().cmp(&b.filename.to_lowercase()));
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn set_resourcepack_enabled(app: AppHandle, id: String, filename: String, enabled: bool) -> Result<(), String> {
+    if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename.contains("..") { return Err("Некоректна назва ресурспака.".into()); }
+    let item=find_instance(&app,&id)?;
+    let dir=instance_dir(&app,&item)?.join("resourcepacks");
+    let source=dir.join(&filename);
+    if !source.is_file() { return Err("Файл ресурспака не знайдено.".into()); }
+    let target_name=if enabled { filename.strip_suffix(".disabled").ok_or("Шейдерпак уже увімкнений.")?.to_string() }
+        else { if !filename.to_ascii_lowercase().ends_with(".zip") { return Err("Шейдерпак уже вимкнений.".into()); } format!("{filename}.disabled") };
+    let target=dir.join(target_name);
+    if target.exists() { return Err("Файл із такою назвою вже існує.".into()); }
+    fs::rename(source,target).map_err(e2s)
+}
+
+#[tauri::command]
+pub fn remove_instance_resourcepack(app: AppHandle, id: String, filename: String) -> Result<(), String> {
+    if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename.contains("..") { return Err("Некоректна назва ресурспака.".into()); }
+    let item=find_instance(&app,&id)?;
+    let dir=instance_dir(&app,&item)?.join("resourcepacks");
+    let path=dir.join(&filename);
+    if !path.is_file() { return Err("Файл ресурспака не знайдено.".into()); }
+    fs::remove_file(&path).map_err(e2s)?;
+    let normalized=filename.strip_suffix(".disabled").unwrap_or(&filename);
+    let mut manifest=read_resourcepack_manifest(&dir);
+    manifest.retain(|_,names| { names.retain(|n| n != normalized); !names.is_empty() });
+    write_resourcepack_manifest(&dir,&manifest)
+}
+
+
+#[tauri::command]
+pub fn remove_modrinth_resourcepack(app: AppHandle, id: String, project_id: String) -> Result<(), String> {
+    if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
+    let item=find_instance(&app,&id)?;
+    let dir=instance_dir(&app,&item)?.join("resourcepacks");
+    let mut manifest=read_resourcepack_manifest(&dir);
+    let names=manifest.remove(&project_id).ok_or("Цей ресурспак не відстежується як встановлений через Modrinth.")?;
+    let still_used: HashSet<String>=manifest.values().flatten().cloned().collect();
+    for name in names {
+        safe_resourcepack_filename(&name)?;
+        if !still_used.contains(&name) {
+            for candidate in [&name, &format!("{name}.disabled")] {
+                let path=dir.join(candidate);
+                if path.is_file() { fs::remove_file(path).map_err(e2s)?; }
+            }
+        }
+    }
+    write_resourcepack_manifest(&dir,&manifest)
+}

@@ -625,6 +625,12 @@ pub fn run() {
             modrinth::set_shader_enabled,
             modrinth::remove_instance_shader,
             modrinth::remove_modrinth_shader,
+            modrinth::search_modrinth_resourcepacks,
+            modrinth::install_modrinth_resourcepack,
+            modrinth::list_instance_resourcepacks,
+            modrinth::set_resourcepack_enabled,
+            modrinth::remove_instance_resourcepack,
+            modrinth::remove_modrinth_resourcepack,
             uninstall_launcher
         ])
         .run(tauri::generate_context!())
