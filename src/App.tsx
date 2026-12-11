@@ -12,7 +12,8 @@ import { SkinViewer } from "skinview3d";
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
 type JavaRuntime = { major: number; path: string; version: string; working: boolean };
-type RepairFinding = { severity: "critical" | "high" | "medium" | "info"; title: string; detail: string; evidence: string; recommendation: string; confidence: string; suspected_mods: string[] };
+type ModCandidate = { filename: string; mod_id: string; display_name: string; version: string; matched_class: string; confidence: string; reason: string };
+type RepairFinding = { severity: "critical" | "high" | "medium" | "info"; title: string; detail: string; evidence: string; recommendation: string; confidence: string; suspected_mods: ModCandidate[] };
 type InstanceDiagnostics = { latest_log: string; latest_crash_name: string; latest_crash: string; crash_count: number; summary: string; findings: RepairFinding[] };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
@@ -2048,7 +2049,7 @@ export default function App() {
                         <div className="repair-finding-title"><b>{finding.title}</b><small>{finding.severity === "critical" ? "Критично" : finding.severity === "high" ? "Високий пріоритет" : finding.severity === "medium" ? "Середній пріоритет" : "Інформація"}</small></div>
                         <p>{finding.detail}</p>
                         <small className="repair-evidence">Ознака: {finding.evidence}</small>
-                        {finding.suspected_mods.length > 0 && <div className="repair-candidates"><b>Можливі моди за збігом назви JAR зі стеком:</b><ul>{finding.suspected_mods.map(name => <li key={name}>{name}</li>)}</ul><small>Це кандидати для ручної перевірки, не встановлена вина.</small></div>}
+                        {finding.suspected_mods.length > 0 && <div className="repair-candidates"><b>Мод-власник класу зі стеку:</b>{finding.suspected_mods.map(candidate => <div className="repair-candidate-item" key={`${candidate.filename}-${candidate.matched_class}`}><strong>{candidate.display_name}</strong><small>{candidate.filename}{candidate.mod_id ? ` · ID: ${candidate.mod_id}` : ""}{candidate.version ? ` · Версія: ${candidate.version}` : ""}</small><code>{candidate.matched_class}</code><small>Збіг: {candidate.confidence}</small><small>{candidate.reason}</small></div>)}</div>}
                         <small className="repair-confidence">Рівень впевненості евристики: {finding.confidence}</small>
                         <p className="repair-recommendation"><b>Що перевірити:</b> {finding.recommendation}</p>
                       </article>)}

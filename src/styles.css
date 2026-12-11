@@ -995,3 +995,21 @@ body, #root, .app { min-width:1160px; min-height:780px; }
 .repair-candidates ul { margin: 6px 0; padding-left: 18px; }
 .repair-candidates small, .repair-confidence { color: var(--muted, #9aa6b5); font-size: 11px; }
 .repair-confidence { display: block; margin-top: 8px; }
+
+
+/* Smart Repair v3 — exact JAR class attribution */
+.repair-candidate-item {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 7px;
+  background: rgba(120, 145, 170, .07);
+}
+.repair-candidate-item strong { color: var(--text, #edf2f7); }
+.repair-candidate-item small { color: var(--muted, #9aa6b5); font-size: 11px; line-height: 1.4; }
+.repair-candidate-item code {
+  color: #b9d9ff;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

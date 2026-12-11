@@ -554,7 +554,7 @@ struct RepairFinding {
     evidence: String,
     recommendation: String,
     confidence: String,
-    suspected_mods: Vec<String>,
+    suspected_mods: Vec<ModCandidate>,
 }
 
 #[derive(serde::Serialize)]
@@ -565,6 +565,17 @@ struct InstanceDiagnostics {
     crash_count: usize,
     summary: String,
     findings: Vec<RepairFinding>,
+}
+
+#[derive(serde::Serialize, Clone)]
+struct ModCandidate {
+    filename: String,
+    mod_id: String,
+    display_name: String,
+    version: String,
+    matched_class: String,
+    confidence: String,
+    reason: String,
 }
 
 fn is_platform_stack_frame(line: &str) -> bool {
@@ -583,43 +594,128 @@ fn stack_frames(text: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|line| line.starts_with("at ") || line.starts_with("\tat "))
         .filter(|line| !is_platform_stack_frame(line))
-        .take(18)
-        .map(|line| line.chars().take(220).collect::<String>())
+        .take(30)
+        .map(|line| line.chars().take(260).collect::<String>())
         .collect()
 }
 
-fn possible_mod_matches(frames: &[String], mod_files: &[String]) -> Vec<String> {
-    let mut matches = Vec::new();
-    let generic = [
-        "fabric", "forge", "neoforge", "minecraft", "client", "common",
-        "server", "api", "core", "library", "mod", "loader", "universal",
-    ];
-    for filename in mod_files {
-        let lower_name = filename.to_lowercase();
-        let stem = lower_name.strip_suffix(".jar").unwrap_or(&lower_name);
-        let tokens: Vec<&str> = stem
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|token| token.len() >= 5 && !generic.contains(token))
-            .collect();
-        if tokens.is_empty() { continue; }
-        let matched = frames.iter().any(|frame| {
-            let lower_frame = frame.to_lowercase();
-            tokens.iter().any(|token| lower_frame.contains(token))
-        });
-        if matched && !matches.iter().any(|item| item == filename) {
-            matches.push(filename.clone());
+fn stack_class_paths(frames: &[String]) -> Vec<(String, String)> {
+    let mut classes = Vec::new();
+    for frame in frames {
+        let trimmed = frame.trim().trim_start_matches("at ").trim();
+        let method = match trimmed.split('(').next() { Some(value) => value.trim(), None => continue };
+        let mut method = method.trim_start_matches("knot//")
+            .trim_start_matches("BOOTSTRAP/")
+            .trim_start_matches("TRANSFORMER/")
+            .trim_start_matches("LOADER/");
+        if let Some((loader_prefix, transformed_name)) = method.split_once('/') {
+            if loader_prefix.contains('@') { method = transformed_name; }
         }
-        if matches.len() >= 4 { break; }
+        let class_name = match method.rsplit_once('.') { Some((name, _)) => name, None => continue };
+        if class_name.is_empty() || class_name.contains(' ') { continue; }
+        let path = format!("{}.class", class_name.replace('.', "/"));
+        if !classes.iter().any(|(existing, _)| existing == &path) {
+            classes.push((path, class_name.to_string()));
+        }
     }
-    matches
+    classes
+}
+
+fn parse_metadata_value(text: &str, keys: &[&str]) -> String {
+    for line in text.lines().take(500) {
+        let trimmed = line.trim();
+        for key in keys {
+            if let Some((left, right)) = trimmed.split_once('=') {
+                if left.trim().eq_ignore_ascii_case(key) {
+                    return right.trim().trim_matches('"').trim_matches('\'').to_string();
+                }
+            }
+            if let Some((left, right)) = trimmed.split_once(':') {
+                if left.trim().trim_matches('"').eq_ignore_ascii_case(key) {
+                    return right.trim().trim_matches('"').trim_matches('\'').trim_end_matches(',').to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn read_jar_metadata<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> (String, String, String) {
+    use std::io::Read;
+    let candidates = [
+        "fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml",
+        "META-INF/neoforge.mods.toml", "mcmod.info",
+    ];
+    for metadata_path in candidates {
+        let mut entry = match archive.by_name(metadata_path) { Ok(entry) => entry, Err(_) => continue };
+        let mut content = String::new();
+        if entry.by_ref().take(256 * 1024).read_to_string(&mut content).is_err() { continue; }
+        if metadata_path.ends_with(".json") {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
+                let root = if value.is_array() { value.get(0).unwrap_or(&value) } else { &value };
+                let loader = root.get("quilt_loader").unwrap_or(root);
+                let metadata = root.get("metadata").unwrap_or(root);
+                let id = loader.get("id").or_else(|| root.get("id")).or_else(|| root.get("modid"))
+                    .and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let name = metadata.get("name").or_else(|| root.get("name"))
+                    .and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let version = loader.get("version").or_else(|| root.get("version"))
+                    .and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if !id.is_empty() || !name.is_empty() { return (id, name, version); }
+            }
+        } else {
+            let id = parse_metadata_value(&content, &["modId", "modid"]);
+            let name = parse_metadata_value(&content, &["displayName", "name"]);
+            let version = parse_metadata_value(&content, &["version"]);
+            if !id.is_empty() || !name.is_empty() { return (id, name, version); }
+        }
+    }
+    (String::new(), String::new(), String::new())
+}
+
+fn inspect_mod_archives(mods_dir: &std::path::Path, stack_classes: &[(String, String)]) -> Vec<ModCandidate> {
+    use std::fs::File;
+    let mut results = Vec::new();
+    if !mods_dir.is_dir() { return results; }
+    let entries = match std::fs::read_dir(mods_dir) { Ok(entries) => entries, Err(_) => return results };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if !path.is_file() || !path.extension().map(|ext| ext.eq_ignore_ascii_case("jar")).unwrap_or(false) { continue; }
+        let filename = path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown.jar").to_string();
+        let file = match File::open(&path) { Ok(file) => file, Err(_) => continue };
+        let mut archive = match zip::ZipArchive::new(file) { Ok(archive) => archive, Err(_) => continue };
+        let (mod_id, display_name, version) = read_jar_metadata(&mut archive);
+        let archive_names: std::collections::HashSet<String> =
+            archive.file_names().map(|name| name.replace('\\', "/")).collect();
+        for (class_path, class_name) in stack_classes {
+            let class_is_present = archive_names.iter().any(|entry_name|
+                entry_name == class_path || entry_name.ends_with(&format!("/{}", class_path))
+            );
+            if class_is_present {
+                results.push(ModCandidate {
+                    filename: filename.clone(),
+                    mod_id: mod_id.clone(),
+                    display_name: if display_name.is_empty() { filename.clone() } else { display_name.clone() },
+                    version: version.clone(),
+                    matched_class: class_name.clone(),
+                    confidence: "Висока для належності класу".into(),
+                    reason: "Точний .class-файл зі стеку знайдено всередині цього JAR. Це встановлює власника класу, але не доводить, що саме мод є першопричиною збою.".into(),
+                });
+                break;
+            }
+        }
+    }
+    results
 }
 
 // Smart Repair v2: heuristic stack analysis only. It never changes game files.
-fn analyze_repair_findings(log: &str, crash: &str, mod_files: &[String]) -> Vec<RepairFinding> {
+fn analyze_repair_findings(log: &str, crash: &str, mod_candidates: &[ModCandidate]) -> Vec<RepairFinding> {
     let combined = format!("{}\n{}", log, crash);
     let lower = combined.to_lowercase();
     let frames = stack_frames(&combined);
-    let mod_matches = possible_mod_matches(&frames, mod_files);
+    let mod_matches = mod_candidates.to_vec();
     let mut findings = Vec::new();
     let rules: [(&[&str], &str, &str, &str, &str); 10] = [
         (&["outofmemoryerror", "java heap space", "gc overhead limit exceeded"], "critical", "Недостатньо пам’яті Java", "У логах є ознака вичерпання Java heap.", "Зменшити навантаження або обережно збільшити виділену пам’ять у налаштуваннях. Не виділяй більше пам’яті, ніж реально доступно системі."),
@@ -645,17 +741,11 @@ fn analyze_repair_findings(log: &str, crash: &str, mod_files: &[String]) -> Vec<
                 || title.contains("клас або метод")
                 || title.contains("залежностей")
                 || title.contains("завантаження мода");
-            let confidence = if is_mod_related && !mod_matches.is_empty() {
-                "Середня"
-            } else if is_mod_related && !frames.is_empty() {
-                "Низька"
-            } else {
-                "Низька"
-            };
+            let confidence = if is_mod_related && !mod_matches.is_empty() { "Середня" } else { "Низька" };
             let suspects = if is_mod_related { mod_matches.clone() } else { Vec::new() };
             let mut detail_text = detail.to_string();
             if is_mod_related && !frames.is_empty() {
-                detail_text.push_str(" Стек містить сторонні кадри виклику; це допомагає звузити пошук, але не доводить причинність.");
+                detail_text.push_str(" Перевірено сторонні кадри Java-стеку та локальні JAR; власник знайденого класу не обов'язково є першопричиною.");
             }
             findings.push(RepairFinding {
                 severity: severity.to_string(),
@@ -689,18 +779,21 @@ mod smart_repair_tests {
     use super::*;
 
     #[test]
-    fn mixin_stack_can_suggest_matching_local_jar() {
-        let log = "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: Mixin apply failed\n\
-                   \tat knot//com.cobblemon.mod.common.client.render.Model.render(Model.java:37)";
-        let mods = vec!["cobblemon-fabric-1.6.1.jar".to_string()];
-        let findings = analyze_repair_findings(log, "", &mods);
-        let mixin = findings.iter().find(|finding| finding.title == "Помилка Mixin").unwrap();
-        assert!(mixin.suspected_mods.iter().any(|name| name == "cobblemon-fabric-1.6.1.jar"));
-        assert_eq!(mixin.confidence, "Середня");
+    fn stack_frame_is_converted_to_exact_class_path() {
+        let frames = vec!["at knot//com.cobblemon.mod.client.Model.render(Model.java:37)".to_string()];
+        let classes = stack_class_paths(&frames);
+        assert_eq!(classes[0].0, "com/cobblemon/mod/client/Model.class");
     }
 
     #[test]
-    fn ordinary_log_does_not_invent_a_crash_cause() {
+    fn forge_transformer_frame_is_normalized() {
+        let frames = vec!["at TRANSFORMER/examplemod@1.2.3/com.examplemod.client.Renderer.render(Renderer.java:9)".to_string()];
+        let classes = stack_class_paths(&frames);
+        assert_eq!(classes[0].0, "com/examplemod/client/Renderer.class");
+    }
+
+    #[test]
+    fn clean_log_does_not_invent_a_crash_cause() {
         let log = "[main/INFO]: Starting Minecraft\n[main/INFO]: Minecraft started successfully";
         let findings = analyze_repair_findings(log, "", &[]);
         assert_eq!(findings.len(), 1);
@@ -747,24 +840,23 @@ fn get_instance_diagnostics(app: AppHandle, id: String) -> Result<InstanceDiagno
     };
 
     let mods_dir = dir.join("mods");
-    let mod_files: Vec<String> = if mods_dir.is_dir() {
-        std::fs::read_dir(&mods_dir)
-            .map_err(e2s)?
-            .filter_map(|entry| entry.ok().map(|e| e.path()))
-            .filter(|path| path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("jar")
-                && !path.file_name().and_then(|x| x.to_str()).unwrap_or("").starts_with('.'))
-            .filter_map(|path| path.file_name().and_then(|x| x.to_str()).map(str::to_string))
-            .collect()
-    } else { Vec::new() };
-
-    let findings = analyze_repair_findings(&latest_log, &latest_crash, &mod_files);
+    let combined_for_stack = format!("{}\n{}", latest_log, latest_crash);
+    let frames = stack_frames(&combined_for_stack);
+    let stack_classes = stack_class_paths(&frames);
+    let mod_candidates = inspect_mod_archives(&mods_dir, &stack_classes);
+    let findings = analyze_repair_findings(&latest_log, &latest_crash, &mod_candidates);
     let primary = findings.iter()
         .find(|finding| finding.severity == "critical")
         .or_else(|| findings.iter().find(|finding| finding.severity == "high"))
         .or_else(|| findings.first());
     let summary = match primary {
-        Some(finding) if finding.severity != "info" =>
-            format!("Основна виявлена ознака: {}. Це евристична оцінка, а не підтверджена причина.", finding.title),
+        Some(finding) if finding.severity != "info" => {
+            if let Some(candidate) = finding.suspected_mods.first() {
+                format!("Основна ознака: {}. Клас зі стеку належить модулю {} ({}). Це не доводить, що мод є першопричиною.", finding.title, candidate.display_name, candidate.filename)
+            } else {
+                format!("Основна виявлена ознака: {}. Це евристична оцінка, а не підтверджена причина.", finding.title)
+            }
+        },
         _ => "Переконливу типову причину не визначено.".to_string(),
     };
     Ok(InstanceDiagnostics { latest_log, latest_crash_name, latest_crash, crash_count, summary, findings })

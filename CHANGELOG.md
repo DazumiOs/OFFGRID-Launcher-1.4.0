@@ -1,3 +1,12 @@
+# OffGrid Launcher 1.7.0 — Smart Repair v3: Mod Attribution
+
+- Added exact Java class ownership lookup: stack-frame class names are normalized for Fabric/Knot and Forge/NeoForge transformer prefixes, then matched against class entries inside local mod JAR archives.
+- Reads available mod identity metadata from `fabric.mod.json`, nested Quilt `quilt.mod.json`, `META-INF/mods.toml`, `META-INF/neoforge.mods.toml`, and `mcmod.info` (mod ID, display name and version when present).
+- Shows the owning JAR, metadata, exact class name and an explanation in Smart Repair.
+- Distinguishes class ownership from root-cause certainty: a mod containing a class from the stack is a strong ownership match, not proof that it caused the crash.
+- Keeps analysis read-only; no mods or build files are changed.
+- Adds unit tests for Knot/Fabric and Forge/NeoForge stack-frame normalization and clean-log behavior.
+
 # OffGrid Launcher 1.7.0 — Smart Repair (development preview)
 
 - Added evidence-based analysis of the latest Minecraft log and crash report.

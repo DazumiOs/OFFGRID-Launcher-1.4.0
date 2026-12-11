@@ -1,32 +1,30 @@
-# Smart Repair 1.7.0 — Intelligent Diagnosis preview
+# Smart Repair 1.7.0 — Mod Attribution preview
 
-Base source: OffGrid Launcher 1.6.30 (ZeroTier Native Helper).
+Base source: OffGrid Launcher 1.6.30 with the previously tested Smart Repair v2 changes.
 
-## Added in this iteration
+## Added in v3
 
-- Adds a concise primary-signal summary to the diagnostics panel.
-- Extracts non-platform Java stack frames from the latest log and crash report.
-- Compares package/class names in those frames against local JAR filenames to surface possible mod candidates.
-- Shows confidence as a heuristic level and explicitly labels filename matches as candidates, not proof of fault.
-- Keeps multiple detected signatures visible instead of suppressing secondary findings.
-- Adds Rust unit tests for a Mixin-to-local-JAR candidate match and a clean log with no invented cause.
+- Parses Java stack frames and normalizes common `knot//`, `TRANSFORMER/modid@version/`, `BOOTSTRAP/`, and `LOADER/` prefixes.
+- Converts class names into `.class` archive paths and searches local mod JAR contents for an exact class match (also accepts multi-release JAR paths).
+- Reads common Fabric, Quilt (including nested `quilt_loader`/`metadata` fields), Forge, NeoForge and legacy Forge metadata files to show mod ID, display name and version when available.
+- Shows the exact matched class and owning JAR in the diagnostics panel.
+- Labels class ownership separately from root-cause certainty. The mod that contains a stack-frame class may be a dependency or a downstream participant rather than the cause.
+- Keeps all actions read-only; no mod is disabled, removed, updated or replaced.
 
-## Safety boundaries
+## Safety and limitations
 
-- Analysis is read-only. No JAR, config, world, log, or launcher file is changed by Smart Repair.
-- No mod is automatically disabled, removed, replaced, or updated.
-- A package/JAR filename match is only a lead for manual review; it does not prove that a mod caused the crash.
-- Existing snapshot behavior remains unchanged; worlds remain excluded from snapshots.
-- ZeroTier implementation and command contracts were not modified.
+- JAR files are inspected as ZIP archives; no files are extracted to disk or modified.
+- Invalid/unreadable JARs and missing metadata are skipped; their filename can still be displayed if a class match exists.
+- Metadata parsing is intentionally lightweight and supports common fields, not every custom loader metadata schema.
+- Stack traces can omit, transform, or obfuscate class names; in those cases attribution may not find an owner.
+- This version does not yet build a full dependency graph or prove causality.
 
 ## Verification status
 
-- ZIP integrity and source-level consistency checks completed.
-- Rust/Cargo compilation and TypeScript production build have not been run in this environment because Rust/Cargo and the project's installed Node dependencies are unavailable.
-- Run `npm install`, `npm run build`, and `npm run tauri build` on Windows with the Tauri/Rust toolchain installed before using this preview as a release build.
+- Source-level consistency checks and ZIP integrity check completed.
+- Rust/Cargo compilation and TypeScript build were not run in this environment.
+- Build this source through the existing GitHub Actions workflow. Keep the previous 1.7.0 artifact/release as rollback until the new installer is tested.
 
-## Next work
+## Next step
 
-1. Test the parser against real Fabric, Forge, and NeoForge crash reports.
-2. Improve mod attribution with loader metadata and Modrinth project mappings where available.
-3. Add guided repair actions only after the diagnostic confidence and rollback workflow are validated.
+Validate against real Fabric, Forge and NeoForge crash reports, then build a loader-aware dependency/causality view before adding any repair actions.
