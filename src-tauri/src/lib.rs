@@ -757,6 +757,7 @@ pub fn run() {
             snapshots::restore_snapshot,
             snapshots::delete_snapshot,
             zerotier::get_zerotier_status,
+            zerotier::refresh_zerotier_status_admin,
             zerotier::join_zerotier_network,
             zerotier::leave_zerotier_network,
             zerotier::start_zerotier_service,

@@ -3,6 +3,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -21,7 +22,7 @@ fn hidden_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command { Command::n
 pub struct ZeroTierNetwork { pub id: String, pub name: String, pub status: String, pub assigned_addresses: Vec<String> }
 #[derive(Serialize, Clone)]
 pub struct ZeroTierPeer { pub id: String, pub role: String, pub latency: String, pub version: String, pub path: String }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct ZeroTierStatus {
     pub supported: bool, pub installed: bool, pub service_running: bool, pub cli_available: bool,
     pub node_id: String, pub version: String, pub networks: Vec<ZeroTierNetwork>, pub peers: Vec<ZeroTierPeer>,
@@ -80,21 +81,128 @@ fn parse_peers(text: &str) -> Vec<ZeroTierPeer> {
     }).collect()
 }
 
+#[cfg(target_os = "windows")]
+static STATUS_CACHE: OnceLock<Mutex<Option<ZeroTierStatus>>> = OnceLock::new();
+
+#[cfg(target_os = "windows")]
+fn cache_status(status: &ZeroTierStatus) {
+    if let Ok(mut cache) = STATUS_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        *cache = Some(status.clone());
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cached_status() -> Option<ZeroTierStatus> {
+    STATUS_CACHE.get().and_then(|cache| cache.lock().ok().and_then(|value| value.clone()))
+}
+
+#[cfg(target_os = "windows")]
+fn run_cli_sequence_elevated(commands: &[Vec<String>]) -> Result<Vec<String>, String> {
+    let path = cli_path().ok_or_else(|| "Не знайдено zerotier-cli. Перевір, чи встановлено ZeroTier One.".to_string())?;
+    if !path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("bat")).unwrap_or(false) {
+        return Err("Не знайдено zerotier-cli.bat для запуску з UAC.".into());
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let prefix = format!("offgrid-zt-{}-{stamp}", std::process::id());
+    let batch_path = std::env::temp_dir().join(format!("{prefix}.cmd"));
+    let script_path = std::env::temp_dir().join(format!("{prefix}.ps1"));
+    let cli = path.to_string_lossy().replace('"', "\"\"");
+    let mut batch = String::from("@echo off\r\n");
+    let mut outputs = Vec::new();
+    for (index, args) in commands.iter().enumerate() {
+        if args.iter().any(|arg| arg.contains('"') || arg.contains('\r') || arg.contains('\n') || arg.contains('&') || arg.contains('|') || arg.contains('>') || arg.contains('<')) {
+            return Err("Некоректний аргумент команди ZeroTier.".into());
+        }
+        let out = std::env::temp_dir().join(format!("{prefix}-{index}.out"));
+        batch.push_str(&format!("\"{cli}\" {} > \"{}\" 2>&1\r\n", args.join(" "), out.to_string_lossy()));
+        outputs.push(out);
+    }
+    std::fs::write(&batch_path, batch).map_err(|e| format!("Не вдалося підготувати команди ZeroTier: {e}"))?;
+    let batch_ps = batch_path.to_string_lossy().replace('\'', "''");
+    let mut script = format!("$p = Start-Process -FilePath $env:ComSpec -ArgumentList @('/C', '\"{batch_ps}\"') -Verb RunAs -Wait -PassThru; ");
+    for (index, out) in outputs.iter().enumerate() {
+        let out_ps = out.to_string_lossy().replace('\'', "''");
+        script.push_str(&format!("Write-Output '__OFFGRID_RESULT_{index}__'; if (Test-Path '{out_ps}') {{ Get-Content -Raw '{out_ps}'; Remove-Item '{out_ps}' -Force }}; "));
+    }
+    script.push_str("exit $p.ExitCode");
+    std::fs::write(&script_path, script).map_err(|e| format!("Не вдалося підготувати запит UAC: {e}"))?;
+    let result = hidden_command("powershell.exe").args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script_path).output();
+    let _ = std::fs::remove_file(&script_path);
+    let _ = std::fs::remove_file(&batch_path);
+    let output = result.map_err(|e| format!("Не вдалося відкрити системний запит UAC: {e}"))?;
+    if !output.status.success() {
+        let _ = outputs.iter().try_for_each(std::fs::remove_file);
+        return Err("Операцію скасовано або Windows не надала права адміністратора. Підтверди запит UAC та повтори дію.".into());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut results = Vec::new();
+    for index in 0..commands.len() {
+        let marker = format!("__OFFGRID_RESULT_{index}__");
+        let part = text.split(&marker).nth(1).unwrap_or("");
+        let next_marker = format!("__OFFGRID_RESULT_{}__", index + 1);
+        let part = part.split(&next_marker).next().unwrap_or(part).trim().to_string();
+        results.push(part);
+    }
+    Ok(results)
+}
+
+#[cfg(target_os = "windows")]
+fn status_with_outputs(outputs: Vec<String>) -> ZeroTierStatus {
+    let installed = cli_path().is_some();
+    let mut status = ZeroTierStatus { supported: true, installed, service_running: service_running(), cli_available: true, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: "ZeroTier працює. Дані мереж оновлено.".into() };
+    if outputs.len() >= 3 {
+        if outputs.iter().any(|value| value.to_lowercase().contains("authtoken.secret") || value.contains("401")) {
+            status.cli_available = false;
+            status.message = "ZeroTier відмовив у доступі до локального API навіть після підтвердження UAC. Перевір права файлу authtoken.secret та службу ZeroTierOneService.".into();
+            return status;
+        }
+        let fields: Vec<String> = outputs[0].split_whitespace().map(str::to_string).collect();
+        if fields.len() >= 4 { status.node_id = fields[2].clone(); status.version = fields[3].clone(); }
+        status.networks = parse_networks(&outputs[1]);
+        status.peers = parse_peers(&outputs[2]);
+    }
+    status
+}
+
+#[cfg(target_os = "windows")]
+fn status_with_cli(elevated: bool) -> Result<ZeroTierStatus, String> {
+    let installed = cli_path().is_some();
+    let running = service_running();
+    let mut status = ZeroTierStatus { supported: true, installed, service_running: running, cli_available: installed && running, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: if !installed { "ZeroTier One не знайдено на цьому комп'ютері.".into() } else if !running { "ZeroTier встановлено, але системна служба не запущена.".into() } else { "ZeroTier працює.".into() } };
+    if installed && running {
+        let outputs = if elevated {
+            run_cli_sequence_elevated(&[vec!["status".into()], vec!["listnetworks".into()], vec!["listpeers".into()]])?
+        } else {
+            vec![String::from_utf8_lossy(&run_cli(&["status"])?.stdout).to_string(), String::from_utf8_lossy(&run_cli(&["listnetworks"])?.stdout).to_string(), String::from_utf8_lossy(&run_cli(&["listpeers"])?.stdout).to_string()]
+        };
+        let fields: Vec<String> = outputs[0].split_whitespace().map(str::to_string).collect();
+        if fields.len() >= 4 { status.node_id = fields[2].clone(); status.version = fields[3].clone(); }
+        status.networks = parse_networks(&outputs[1]);
+        status.peers = parse_peers(&outputs[2]);
+        status.cli_available = true;
+        status.message = "ZeroTier працює. Дані мереж оновлено.".into();
+    }
+    Ok(status)
+}
+
 fn status_sync() -> ZeroTierStatus {
     #[cfg(target_os = "windows")]
     {
-        let installed = cli_path().is_some();
-        let running = service_running();
-        let mut status = ZeroTierStatus { supported: true, installed, service_running: running, cli_available: installed && running, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: if !installed { "ZeroTier One не знайдено на цьому комп'ютері.".into() } else if !running { "ZeroTier встановлено, але системна служба не запущена.".into() } else { "ZeroTier працює.".into() } };
-        if installed && running {
-            match run_cli(&["status"]) {
-                Ok(o) => { let raw = String::from_utf8_lossy(&o.stdout); let fields: Vec<&str> = raw.split_whitespace().collect(); if fields.len() >= 4 { status.node_id = fields[2].to_string(); status.version = fields[3].to_string(); } },
-                Err(error) => { status.cli_available = false; status.message = format!("Служба ZeroTier запущена, але CLI не має доступу до керування: {}. Якщо повідомляється про authtoken.secret, закрий OffGrid і запусти його один раз від імені адміністратора або перевір права служби ZeroTier.", error); return status; },
+        match status_with_cli(false) {
+            Ok(status) => { cache_status(&status); status },
+            Err(error) => {
+                if let Some(mut cached) = cached_status() {
+                    cached.service_running = service_running();
+                    cached.autostart_enabled = cached.installed && autostart_enabled();
+                    cached.message = format!("Показано останні отримані дані. Для актуалізації натисни «Оновити статус з правами Windows». Деталі: {error}");
+                    cached
+                } else {
+                    let installed = cli_path().is_some();
+                    let running = service_running();
+                    ZeroTierStatus { supported: true, installed, service_running: running, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: format!("{} Для читання мереж ZeroTier потрібен дозвіл Windows. Натисни «Оновити статус з правами Windows» і підтверди UAC. Деталі: {error}", if running { "Служба ZeroTier запущена." } else { "Служба ZeroTier не запущена." }) }
+                }
             }
-            match run_cli(&["listnetworks"]) { Ok(o) => status.networks = parse_networks(&String::from_utf8_lossy(&o.stdout)), Err(e) => { status.cli_available = false; status.message = format!("Не вдалося отримати список мереж ZeroTier: {}", e); return status; } }
-            match run_cli(&["listpeers"]) { Ok(o) => status.peers = parse_peers(&String::from_utf8_lossy(&o.stdout)), Err(e) => { status.cli_available = false; status.message = format!("Не вдалося отримати список вузлів ZeroTier: {}", e); } }
         }
-        status
     }
     #[cfg(not(target_os = "windows"))]
     { ZeroTierStatus { supported: false, installed: false, service_running: false, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Інтеграція ZeroTier наразі доступна лише у Windows-версії OffGrid.".into() } }
@@ -105,11 +213,21 @@ pub async fn get_zerotier_status() -> ZeroTierStatus {
     tauri::async_runtime::spawn_blocking(status_sync).await.unwrap_or_else(|_| ZeroTierStatus { supported: cfg!(target_os = "windows"), installed: false, service_running: false, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Не вдалося перевірити ZeroTier у фоновому режимі.".into() })
 }
 
+#[tauri::command]
+pub async fn refresh_zerotier_status_admin() -> Result<ZeroTierStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "windows")]
+        { let status = status_with_cli(true)?; cache_status(&status); Ok(status) }
+        #[cfg(not(target_os = "windows"))]
+        { Err("Інтеграція доступна лише у Windows.".into()) }
+    }).await.map_err(|e| format!("Помилка оновлення ZeroTier: {e}"))?
+}
+
 fn join_sync(network_id: String) -> Result<String, String> {
     let id = network_id.trim().to_string();
     if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) { return Err("Network ID має містити рівно 16 шістнадцяткових символів.".into()); }
     #[cfg(target_os = "windows")]
-    { if !service_running() { return Err("Служба ZeroTier не запущена. Запусти її кнопкою або вручну через Служби Windows.".into()); } run_cli(&["join", &id])?; Ok("Запит на підключення надіслано. Статус оновиться автоматично. Якщо мережа приватна, власник має авторизувати цей пристрій.".into()) }
+    { if !service_running() { return Err("Служба ZeroTier не запущена. Запусти її кнопкою або вручну через Служби Windows.".into()); } let outputs = run_cli_sequence_elevated(&[vec!["join".into(), id.clone()], vec!["status".into()], vec!["listnetworks".into()], vec!["listpeers".into()]])?; if outputs[0].to_lowercase().contains("error") { return Err(outputs[0].trim().to_string()); } let mut status = status_with_outputs(outputs[1..].to_vec()); status.service_running = true; cache_status(&status); Ok("Запит на підключення надіслано. Дані мереж оновлено. Якщо мережа приватна, власник має авторизувати цей пристрій у ZeroTier Central.".into()) }
     #[cfg(not(target_os = "windows"))]
     { let _ = id; Err("Інтеграція доступна лише у Windows.".into()) }
 }
@@ -120,7 +238,7 @@ fn leave_sync(network_id: String) -> Result<String, String> {
     let id = network_id.trim().to_string();
     if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) { return Err("Некоректний Network ID.".into()); }
     #[cfg(target_os = "windows")]
-    { run_cli(&["leave", &id])?; Ok("Пристрій від'єднано від мережі.".into()) }
+    { let outputs = run_cli_sequence_elevated(&[vec!["leave".into(), id.clone()], vec!["status".into()], vec!["listnetworks".into()], vec!["listpeers".into()]])?; let mut status = status_with_outputs(outputs[1..].to_vec()); status.service_running = true; cache_status(&status); Ok("Пристрій від'єднано від мережі.".into()) }
     #[cfg(not(target_os = "windows"))]
     { let _ = id; Err("Інтеграція доступна лише у Windows.".into()) }
 }

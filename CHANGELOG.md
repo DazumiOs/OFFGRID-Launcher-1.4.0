@@ -1,3 +1,10 @@
+# OffGrid Launcher 1.6.25 — ZeroTier Permission Fix
+
+- Added an explicit Windows UAC flow for ZeroTier join/leave operations that need access to the protected authentication token.
+- Added an elevated, user-initiated status refresh; background polling uses the last successful status cache and never triggers repeated UAC prompts.
+- The launcher itself remains a normal, non-elevated process.
+- Cancellation of the Windows permission prompt is reported as a recoverable action cancellation.
+
 # OffGrid Launcher 1.6.24 — ZeroTier Stability Fix
 
 - Всі виклики ZeroTier CLI та Windows Service Control запускаються без видимих консольних вікон (`CREATE_NO_WINDOW`).
