@@ -1,3 +1,11 @@
+# OffGrid Launcher 1.6.26
+
+- Added local ZeroTier device identity display (Windows computer name and Node ID).
+- Added copy actions for the local Node ID and assigned ZeroTier IP addresses.
+- Added per-entry removal and full clearing for recent Network IDs without disconnecting networks.
+- Clarified that CLI-visible peers are not the full ZeroTier Central member list.
+- Added a local identity.public fallback for showing the Node ID when CLI token access is unavailable.
+
 # OffGrid Launcher 1.6.25 — ZeroTier Permission Fix
 
 - Added an explicit Windows UAC flow for ZeroTier join/leave operations that need access to the protected authentication token.

@@ -25,7 +25,7 @@ pub struct ZeroTierPeer { pub id: String, pub role: String, pub latency: String,
 #[derive(Serialize, Clone)]
 pub struct ZeroTierStatus {
     pub supported: bool, pub installed: bool, pub service_running: bool, pub cli_available: bool,
-    pub node_id: String, pub version: String, pub networks: Vec<ZeroTierNetwork>, pub peers: Vec<ZeroTierPeer>,
+    pub node_id: String, pub device_name: String, pub version: String, pub networks: Vec<ZeroTierNetwork>, pub peers: Vec<ZeroTierPeer>,
     pub autostart_enabled: bool, pub message: String,
 }
 
@@ -64,6 +64,26 @@ fn service_running() -> bool {
 fn autostart_enabled() -> bool {
     hidden_command("sc.exe").args(["qc", "ZeroTierOneService"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("AUTO_START")).unwrap_or(false)
 }
+fn device_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Цей пристрій".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn local_node_id() -> String {
+    let Some(program_data) = std::env::var_os("ProgramData") else { return String::new(); };
+    let path = PathBuf::from(program_data).join("ZeroTier/One/identity.public");
+    let Ok(contents) = std::fs::read_to_string(path) else { return String::new(); };
+    let candidate = contents.trim().split(':').next().unwrap_or("").trim();
+    if candidate.len() == 10 && candidate.chars().all(|c| c.is_ascii_hexdigit()) {
+        candidate.to_string()
+    } else {
+        String::new()
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn local_node_id() -> String { String::new() }
+
 #[cfg(target_os = "windows")]
 fn parse_networks(text: &str) -> Vec<ZeroTierNetwork> {
     text.lines().filter_map(|line| {
@@ -149,7 +169,7 @@ fn run_cli_sequence_elevated(commands: &[Vec<String>]) -> Result<Vec<String>, St
 #[cfg(target_os = "windows")]
 fn status_with_outputs(outputs: Vec<String>) -> ZeroTierStatus {
     let installed = cli_path().is_some();
-    let mut status = ZeroTierStatus { supported: true, installed, service_running: service_running(), cli_available: true, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: "ZeroTier працює. Дані мереж оновлено.".into() };
+    let mut status = ZeroTierStatus { supported: true, installed, service_running: service_running(), cli_available: true, node_id: local_node_id(), device_name: device_name(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: "ZeroTier працює. Дані мереж оновлено.".into() };
     if outputs.len() >= 3 {
         if outputs.iter().any(|value| value.to_lowercase().contains("authtoken.secret") || value.contains("401")) {
             status.cli_available = false;
@@ -157,7 +177,7 @@ fn status_with_outputs(outputs: Vec<String>) -> ZeroTierStatus {
             return status;
         }
         let fields: Vec<String> = outputs[0].split_whitespace().map(str::to_string).collect();
-        if fields.len() >= 4 { status.node_id = fields[2].clone(); status.version = fields[3].clone(); }
+        if fields.len() >= 4 { if fields[2].len() == 10 { status.node_id = fields[2].clone(); } status.version = fields[3].clone(); }
         status.networks = parse_networks(&outputs[1]);
         status.peers = parse_peers(&outputs[2]);
     }
@@ -168,7 +188,7 @@ fn status_with_outputs(outputs: Vec<String>) -> ZeroTierStatus {
 fn status_with_cli(elevated: bool) -> Result<ZeroTierStatus, String> {
     let installed = cli_path().is_some();
     let running = service_running();
-    let mut status = ZeroTierStatus { supported: true, installed, service_running: running, cli_available: installed && running, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: if !installed { "ZeroTier One не знайдено на цьому комп'ютері.".into() } else if !running { "ZeroTier встановлено, але системна служба не запущена.".into() } else { "ZeroTier працює.".into() } };
+    let mut status = ZeroTierStatus { supported: true, installed, service_running: running, cli_available: installed && running, node_id: local_node_id(), device_name: device_name(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: if !installed { "ZeroTier One не знайдено на цьому комп'ютері.".into() } else if !running { "ZeroTier встановлено, але системна служба не запущена.".into() } else { "ZeroTier працює.".into() } };
     if installed && running {
         let outputs = if elevated {
             run_cli_sequence_elevated(&[vec!["status".into()], vec!["listnetworks".into()], vec!["listpeers".into()]])?
@@ -176,7 +196,7 @@ fn status_with_cli(elevated: bool) -> Result<ZeroTierStatus, String> {
             vec![String::from_utf8_lossy(&run_cli(&["status"])?.stdout).to_string(), String::from_utf8_lossy(&run_cli(&["listnetworks"])?.stdout).to_string(), String::from_utf8_lossy(&run_cli(&["listpeers"])?.stdout).to_string()]
         };
         let fields: Vec<String> = outputs[0].split_whitespace().map(str::to_string).collect();
-        if fields.len() >= 4 { status.node_id = fields[2].clone(); status.version = fields[3].clone(); }
+        if fields.len() >= 4 { if fields[2].len() == 10 { status.node_id = fields[2].clone(); } status.version = fields[3].clone(); }
         status.networks = parse_networks(&outputs[1]);
         status.peers = parse_peers(&outputs[2]);
         status.cli_available = true;
@@ -199,18 +219,18 @@ fn status_sync() -> ZeroTierStatus {
                 } else {
                     let installed = cli_path().is_some();
                     let running = service_running();
-                    ZeroTierStatus { supported: true, installed, service_running: running, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: format!("{} Для читання мереж ZeroTier потрібен дозвіл Windows. Натисни «Оновити статус з правами Windows» і підтверди UAC. Деталі: {error}", if running { "Служба ZeroTier запущена." } else { "Служба ZeroTier не запущена." }) }
+                    ZeroTierStatus { supported: true, installed, service_running: running, cli_available: false, node_id: local_node_id(), device_name: device_name(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(), message: format!("{} Для читання мереж ZeroTier потрібен дозвіл Windows. Натисни «Оновити статус з правами Windows» і підтверди UAC. Деталі: {error}", if running { "Служба ZeroTier запущена." } else { "Служба ZeroTier не запущена." }) }
                 }
             }
         }
     }
     #[cfg(not(target_os = "windows"))]
-    { ZeroTierStatus { supported: false, installed: false, service_running: false, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Інтеграція ZeroTier наразі доступна лише у Windows-версії OffGrid.".into() } }
+    { ZeroTierStatus { supported: false, installed: false, service_running: false, cli_available: false, node_id: local_node_id(), device_name: device_name(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Інтеграція ZeroTier наразі доступна лише у Windows-версії OffGrid.".into() } }
 }
 
 #[tauri::command]
 pub async fn get_zerotier_status() -> ZeroTierStatus {
-    tauri::async_runtime::spawn_blocking(status_sync).await.unwrap_or_else(|_| ZeroTierStatus { supported: cfg!(target_os = "windows"), installed: false, service_running: false, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Не вдалося перевірити ZeroTier у фоновому режимі.".into() })
+    tauri::async_runtime::spawn_blocking(status_sync).await.unwrap_or_else(|_| ZeroTierStatus { supported: cfg!(target_os = "windows"), installed: false, service_running: false, cli_available: false, node_id: local_node_id(), device_name: device_name(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Не вдалося перевірити ZeroTier у фоновому режимі.".into() })
 }
 
 #[tauri::command]
