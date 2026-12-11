@@ -900,3 +900,16 @@ body, #root, .app { min-width:1160px; min-height:780px; }
 .settings-warning { display:grid; gap:5px; padding:12px; border-radius:9px; border:1px solid #5a4a22; background:#241f14; }
 .settings-warning b { font-size:12px; }
 @media(max-width:680px) { .modal:has(.settings-modal) { width:calc(100vw - 20px); height:calc(100vh - 20px); max-height:calc(100vh - 20px); } .settings-layout { grid-template-columns:126px minmax(0,1fr); } .settings-nav { padding:8px; } .settings-nav button { padding:0 8px; font-size:11px; } .settings-content { padding:10px; } .settings-footer { padding:10px; } }
+
+/* OffGrid 1.6.18 — detailed Modrinth asset pages */
+.asset-title-link { display:block; padding:0; border:0; background:transparent; color:var(--text); font:inherit; font-weight:700; text-align:left; cursor:pointer; line-height:1.3; }
+.asset-title-link:hover { color:var(--green); }
+.asset-detail-modal { width:100%; }
+.modal:has(.asset-detail-modal) { width:min(900px,calc(100vw - 32px)); max-width:calc(100vw - 32px); max-height:calc(100vh - 32px); overflow:hidden; }
+.asset-detail-modal .modpack-detail-content { min-height:0; }
+.asset-detail-modal .modpack-detail-hero { align-items:center; }
+.asset-detail-modal .modpack-detail-hero .mod-icon { width:64px; height:64px; display:grid; place-items:center; border-radius:12px; background:var(--panel); border:1px solid var(--line); flex:0 0 64px; }
+.asset-detail-modal .modpack-gallery-item img { max-height:240px; }
+.asset-detail-modal .lightbox-image-viewport img { max-width:100%; max-height:100%; object-fit:contain; }
+.asset-icon-open { flex:0 0 42px; width:42px; height:42px; padding:0; border:0; background:transparent; cursor:pointer; }
+.asset-icon-open > img,.asset-icon-open > .mod-icon { display:grid; place-items:center; width:42px; height:42px; border-radius:8px; object-fit:cover; }

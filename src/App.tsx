@@ -21,8 +21,10 @@ type DependencyIssue = { mod_title: string; dependency_title: string; status: st
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string; description: string; author: string; downloads: number; follows: number; date_published: string; date_modified: string; version_type: string; gallery: string[]; mods: string[] };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
+type AssetDetails = { project_id:string; title:string; description:string; body:string; author:string; downloads:number; follows:number; date_created:string; date_modified:string; gallery:string[]; game_versions:string[]; license:string };
+type AssetVersion = { version_id:string; name:string; game_versions:string[]; loaders:string[]; version_type:string; date_published:string; downloads:number; changelog:string };
 type Progress = { stage: string; done: number; total: number };
-type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackdetails" | "modpackinstall" | "skinsinstall" | "importchoice";
+type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackdetails" | "assetdetails" | "modpackinstall" | "skinsinstall" | "importchoice";
 type MainView = "dashboard" | "home" | "worlds" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
@@ -258,6 +260,13 @@ export default function App() {
   const [modpackLightboxZoom, setModpackLightboxZoom] = useState(1);
   const [modpackLightboxPan, setModpackLightboxPan] = useState({ x: 0, y: 0 });
   const [modpackLightboxDragging, setModpackLightboxDragging] = useState(false);
+  const [assetDetails, setAssetDetails] = useState<AssetDetails | null>(null);
+  const [assetVersions, setAssetVersions] = useState<AssetVersion[]>([]);
+  const [assetType, setAssetType] = useState<"shader" | "resourcepack">("shader");
+  const [assetTab, setAssetTab] = useState<"description" | "versions" | "gallery">("description");
+  const [assetSelectedVersion, setAssetSelectedVersion] = useState("");
+  const [assetLoading, setAssetLoading] = useState(false);
+  const [assetGalleryIndex, setAssetGalleryIndex] = useState<number | null>(null);
   const modpackLightboxDragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
   useEffect(() => {
@@ -1023,6 +1032,28 @@ export default function App() {
     catch (e) { setNotice(String(e)); }
   };
 
+  const openAssetDetails = async (projectId: string, type: "shader" | "resourcepack") => {
+    setAssetType(type); setAssetDetails(null); setAssetVersions([]); setAssetTab("description"); setAssetSelectedVersion(""); setAssetGalleryIndex(null); setAssetLoading(true); setModal("assetdetails");
+    try {
+      const [details, versions] = await Promise.all([
+        invoke<AssetDetails>("get_modrinth_asset_details", { projectId }),
+        invoke<AssetVersion[]>("list_modrinth_asset_versions", { projectId })
+      ]);
+      setAssetDetails(details); setAssetVersions(versions); setAssetSelectedVersion(versions[0]?.version_id ?? "");
+    } catch (e) { setNotice(`Не вдалося завантажити інформацію Modrinth: ${String(e)}`); }
+    finally { setAssetLoading(false); }
+  };
+  const installSelectedAssetVersion = async () => {
+    if (!active || !assetDetails || !assetSelectedVersion || isBusy) return;
+    setBusy(active.id);
+    try {
+      setNotice(await invoke<string>("install_modrinth_asset_version", { id: active.id, projectId: assetDetails.project_id, versionId: assetSelectedVersion, assetType }));
+      if (assetType === "shader") { await loadLocalShaders(); await searchShaders(); }
+      else { await loadLocalResourcepacks(); await searchResourcepacks(); }
+    } catch (e) { setNotice(String(e)); }
+    finally { setBusy(null); }
+  };
+
   const searchShaders = async (append = false) => {
     if (!active) return;
     const token = ++shaderSearchToken.current;
@@ -1476,8 +1507,8 @@ export default function App() {
                 </form>
                 <div className="mod-results">
                   {shaderResults.map((shader) => <div className="mod-card" key={shader.project_id}>
-                    {shader.icon_url ? <img src={shader.icon_url} alt="" /> : <div className="mod-icon"><Blocks size={20}/></div>}
-                    <div className="mod-info"><b>{shader.title}</b><span>{shader.description}</span><small>{shader.author} · {shader.downloads.toLocaleString("uk-UA")} завантажень · {shader.follows.toLocaleString("uk-UA")} підписників</small></div>
+                    <button className="asset-icon-open" title={`Детальніше про ${shader.title}`} onClick={() => void openAssetDetails(shader.project_id, "shader")}>{shader.icon_url ? <img src={shader.icon_url} alt="" /> : <div className="mod-icon"><Blocks size={20}/></div>}</button>
+                    <div className="mod-info"><button className="asset-title-link" onClick={() => void openAssetDetails(shader.project_id, "shader")}>{shader.title}</button><span>{shader.description}</span><small>{shader.author} · {shader.downloads.toLocaleString("uk-UA")} завантажень · {shader.follows.toLocaleString("uk-UA")} підписників</small></div>
                     {shader.installed
                       ? <button className="icon remove-mod" title="Видалити шейдерпак" disabled={isBusy} onClick={() => void removeShaderModrinth(shader.project_id)}><X size={18}/></button>
                       : <button className="icon install-mod" title="Завантажити шейдерпак" disabled={isBusy} onClick={() => void installShader(shader.project_id)}><Download size={17}/></button>}
@@ -1502,7 +1533,7 @@ export default function App() {
                   <select value={resourceSort} onChange={e => setResourceSort(e.target.value)}><option value="relevance">Популярність</option><option value="downloads">Завантаження</option><option value="follows">Підписники</option><option value="newest">Дата публікації</option><option value="updated">Дата оновлення</option></select>
                   <button className="play small" type="submit" disabled={resourceLoading}><Search size={15}/> Знайти</button>
                 </form>
-                <div className="mod-results">{resourceResults.map(item => <div className="mod-card" key={item.project_id}>{item.icon_url ? <img src={item.icon_url} alt=""/> : <div className="mod-icon"><Layers3 size={20}/></div>}<div className="mod-info"><b>{item.title}</b><span>{item.description}</span><small>{item.author} · {item.downloads.toLocaleString("uk-UA")} завантажень</small></div>{item.installed ? <button className="icon remove-mod" title="Видалити" onClick={() => void removeResourcepackModrinth(item.project_id)}><X size={18}/></button> : <button className="icon install-mod" title="Встановити" onClick={() => void installResourcepack(item.project_id)}><Download size={17}/></button>}</div>)}{!resourceResults.length && !resourceLoading && <p className="mod-empty">Ресурспаків не знайдено.</p>}{resourceLoading && <p className="mod-empty">Завантаження каталогу…</p>}</div>
+                <div className="mod-results">{resourceResults.map(item => <div className="mod-card" key={item.project_id}><button className="asset-icon-open" title={`Детальніше про ${item.title}`} onClick={() => void openAssetDetails(item.project_id, "resourcepack")}>{item.icon_url ? <img src={item.icon_url} alt=""/> : <div className="mod-icon"><Layers3 size={20}/></div>}</button><div className="mod-info"><button className="asset-title-link" onClick={() => void openAssetDetails(item.project_id, "resourcepack")}>{item.title}</button><span>{item.description}</span><small>{item.author} · {item.downloads.toLocaleString("uk-UA")} завантажень</small></div>{item.installed ? <button className="icon remove-mod" title="Видалити" onClick={() => void removeResourcepackModrinth(item.project_id)}><X size={18}/></button> : <button className="icon install-mod" title="Встановити" onClick={() => void installResourcepack(item.project_id)}><Download size={17}/></button>}</div>)}{!resourceResults.length && !resourceLoading && <p className="mod-empty">Ресурспаків не знайдено.</p>}{resourceLoading && <p className="mod-empty">Завантаження каталогу…</p>}</div>
                 <button className="ghost load-more" onClick={() => void searchResourcepacks(true)} disabled={resourceLoading || resourceResults.length < 30}>Завантажити ще</button>
               </div> : view === "resourcepacks-installed" ? <div className="local-mods"><div className="local-mods-head"><b>Ресурспаки цієї збірки ({localResourcepacks.length})</b><button className="ghost" onClick={() => openFolder("resourcepacks")}><FolderOpen size={15}/> Відкрити папку</button></div><div className="local-mod-search"><Search size={17}/><input value={localResourcepackQuery} onChange={e => setLocalResourcepackQuery(e.target.value)} placeholder="Пошук встановлених ресурспаків…" aria-label="Пошук встановлених ресурспаків"/></div>{filteredLocalResourcepacks.length ? filteredLocalResourcepacks.map(item => <div className="mod-card" key={item.filename}><div className="mod-icon"><Layers3 size={19}/></div><div className="mod-info"><b>{item.filename}</b><small>{item.enabled ? "Увімкнений" : "Вимкнений"} · {(item.size / 1024 / 1024).toFixed(1)} MB</small></div><button className={`switch ${item.enabled ? "on" : ""}`} role="switch" aria-checked={item.enabled} onClick={() => void toggleResourcepack(item)}><span/></button><button className="icon remove-mod" onClick={() => void deleteResourcepack(item)}><X size={17}/></button></div>) : <p className="mod-empty">{localResourcepacks.length ? "За цим запитом ресурспаків не знайдено." : "У цій збірці поки немає ресурспаків."}</p>}</div> : <div className="local-mods">
                 <div className="local-mods-head"><b>Моди цієї збірки ({localMods.length})</b><div className="row-actions"><button className="ghost" onClick={() => void checkModUpdates()} disabled={checkingModUpdates || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingModUpdates ? "Перевіряю…" : "Перевірити оновлення"}</button><button className="ghost" onClick={() => void checkModDependencies()} disabled={checkingDependencies || isBusy || active?.loader === "Vanilla"}><Search size={15}/> {checkingDependencies ? "Перевіряю залежності…" : "Перевірити залежності"}</button><button className="ghost" onClick={() => void transferMods()} disabled={isBusy || active?.loader === "Vanilla"}><Import size={15}/> Додати моди</button><button className="ghost" onClick={() => openFolder("mods")}><FolderOpen size={15}/> Відкрити папку</button></div></div>
@@ -1769,6 +1800,21 @@ export default function App() {
                   <button className="play small" disabled={isBusy || installVersionsLoading || !installVersionId} onClick={()=>void installModpack(pendingModpackProject.project_id,installVersionId)}><Download size={15}/> Встановити збірку</button>
                 </div>
               </>
+            )}
+            {modal === "assetdetails" && (
+              <div className="modpack-detail-modal asset-detail-modal">
+                <div className="modal-head"><h2>{assetType === "shader" ? "Інформація про шейдерпак" : "Інформація про ресурспак"}</h2><button className="icon" onClick={()=>setModal(null)}><X size={18}/></button></div>
+                {assetDetails && <div className="modpack-detail-hero"><div className="mod-icon"><Layers3 size={28}/></div><div><h2>{assetDetails.title}</h2><p>Автор: {assetDetails.author}</p><small>{assetDetails.downloads.toLocaleString("uk-UA")} завантажень · {assetDetails.follows.toLocaleString("uk-UA")} підписників · Оновлено {assetDetails.date_modified ? new Date(assetDetails.date_modified).toLocaleDateString("uk-UA") : "—"}</small></div></div>}
+                <div className="modpack-detail-tabs"><button className={assetTab==="description"?"on":""} onClick={()=>setAssetTab("description")}>Опис</button><button className={assetTab==="versions"?"on":""} onClick={()=>setAssetTab("versions")}>Версії ({assetVersions.length})</button><button className={assetTab==="gallery"?"on":""} onClick={()=>setAssetTab("gallery")}>Скріншоти ({assetDetails?.gallery.length ?? 0})</button></div>
+                <div className="modpack-detail-content">
+                  {assetLoading && <p className="mod-empty">Завантаження інформації Modrinth…</p>}
+                  {!assetLoading && assetDetails && assetTab==="description" && <><div className="chips"><span className="chip">{assetType === "shader" ? "Shader pack" : "Resource pack"}</span><span className="chip">{assetDetails.license}</span><span className="chip">{assetDetails.game_versions.length} версій Minecraft</span></div><div className="modpack-description-full"><ModpackMarkdown source={assetDetails.body || assetDetails.description || "Автор не додав опис."}/></div></>}
+                  {!assetLoading && assetTab==="versions" && <div className="modpack-version-list">{assetVersions.map(v=><div className={assetSelectedVersion===v.version_id?"selected":""} key={v.version_id}><span><b>{v.name}</b><small>Minecraft {v.game_versions.join(", ") || "не вказано"} · {v.loaders.join(", ") || "minecraft"} · {v.version_type} · {v.date_published ? new Date(v.date_published).toLocaleDateString("uk-UA") : ""}</small></span><button className="ghost" onClick={()=>setAssetSelectedVersion(v.version_id)}>{assetSelectedVersion===v.version_id?"Обрано":"Вибрати"}</button></div>)}{!assetVersions.length && <p className="mod-empty">Доступних версій не знайдено.</p>}</div>}
+                  {!assetLoading && assetDetails && assetTab==="gallery" && <div className="modpack-gallery">{assetDetails.gallery.map((url,i)=><button className="modpack-gallery-item" key={`${url}-${i}`} onClick={()=>setAssetGalleryIndex(i)}><img src={url} alt={`Скріншот ${i+1}`} loading="lazy"/></button>)}{!assetDetails.gallery.length && <p className="mod-empty">Автор не додав скриншоти.</p>}</div>}
+                </div>
+                <div className="modal-actions"><button className="ghost" onClick={()=>setModal(null)}>Закрити</button><button className="play small" disabled={isBusy || assetLoading || !assetSelectedVersion} onClick={()=>void installSelectedAssetVersion()}><Download size={15}/> Встановити вибрану версію</button></div>
+                {assetGalleryIndex !== null && assetDetails?.gallery[assetGalleryIndex] && <div className="modpack-lightbox" onClick={()=>setAssetGalleryIndex(null)}><button className="icon lightbox-close" onClick={()=>setAssetGalleryIndex(null)}><X size={22}/></button><button className="lightbox-nav prev" onClick={e=>{e.stopPropagation();setAssetGalleryIndex((assetGalleryIndex-1+assetDetails.gallery.length)%assetDetails.gallery.length)}}>‹</button><div className="lightbox-image-viewport" onClick={e=>e.stopPropagation()}><img src={assetDetails.gallery[assetGalleryIndex]} alt="Скріншот"/></div><button className="lightbox-nav next" onClick={e=>{e.stopPropagation();setAssetGalleryIndex((assetGalleryIndex+1)%assetDetails.gallery.length)}}>›</button><span>{assetGalleryIndex+1} / {assetDetails.gallery.length}</span></div>}
+              </div>
             )}
             {modal === "modpackdetails" && pendingModpackProject && (
               <div className="modpack-detail-modal">

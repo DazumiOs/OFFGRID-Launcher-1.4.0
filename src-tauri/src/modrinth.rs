@@ -840,3 +840,117 @@ pub fn remove_modrinth_resourcepack(app: AppHandle, id: String, project_id: Stri
     }
     write_resourcepack_manifest(&dir,&manifest)
 }
+
+
+#[derive(Clone, Serialize)]
+pub struct ModrinthAssetVersion {
+    pub version_id: String,
+    pub name: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub version_type: String,
+    pub date_published: String,
+    pub downloads: u64,
+    pub changelog: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ModrinthAssetDetails {
+    pub project_id: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+    pub author: String,
+    pub downloads: u64,
+    pub follows: u64,
+    pub date_created: String,
+    pub date_modified: String,
+    pub gallery: Vec<String>,
+    pub game_versions: Vec<String>,
+    pub license: String,
+}
+
+fn asset_version_from_value(v: &Value) -> ModrinthAssetVersion {
+    ModrinthAssetVersion {
+        version_id: v["id"].as_str().unwrap_or("").to_string(),
+        name: v["name"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| v["version_number"].as_str().unwrap_or("Версія")).to_string(),
+        game_versions: v["game_versions"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        loaders: v["loaders"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        version_type: v["version_type"].as_str().unwrap_or("release").to_string(),
+        date_published: v["date_published"].as_str().unwrap_or("").to_string(),
+        downloads: v["downloads"].as_u64().unwrap_or(0),
+        changelog: v["changelog"].as_str().unwrap_or("").to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn get_modrinth_asset_details(project_id: String) -> Result<ModrinthAssetDetails, String> {
+    if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
+    let c = client()?;
+    let v = get_json(&c, &format!("{API}/project/{project_id}")).await?;
+    let project_type = v["project_type"].as_str().unwrap_or("");
+    if project_type != "shader" && project_type != "resourcepack" { return Err("Це не шейдер і не ресурспак Modrinth.".into()); }
+    let mut author = "Невідомий автор".to_string();
+    if let Some(team) = v["team"].as_str() {
+        if let Ok(members) = get_json(&c, &format!("{API}/team/{team}")).await {
+            if let Some(member) = members.as_array().and_then(|a| a.first()) {
+                author = member["user"]["username"].as_str().unwrap_or("Невідомий автор").to_string();
+            }
+        }
+    }
+    let gallery = v["gallery"].as_array().into_iter().flatten().filter_map(|g| g["url"].as_str().or_else(|| g.as_str()).map(str::to_string)).collect();
+    Ok(ModrinthAssetDetails {
+        project_id, title: v["title"].as_str().unwrap_or("Без назви").to_string(),
+        description: v["description"].as_str().unwrap_or("").to_string(), body: v["body"].as_str().unwrap_or("").to_string(),
+        author, downloads: v["downloads"].as_u64().unwrap_or(0), follows: v["followers"].as_u64().unwrap_or(0),
+        date_created: v["published"].as_str().unwrap_or("").to_string(), date_modified: v["updated"].as_str().unwrap_or("").to_string(),
+        gallery, game_versions: v["game_versions"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        license: v["license"]["name"].as_str().or_else(|| v["license"]["id"].as_str()).unwrap_or("Не вказано").to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn list_modrinth_asset_versions(project_id: String) -> Result<Vec<ModrinthAssetVersion>, String> {
+    if !valid_component(&project_id) { return Err("Некоректний ID проєкту Modrinth.".into()); }
+    let c = client()?;
+    let values = get_json(&c, &format!("{API}/project/{project_id}/version?include_changelog=true")).await?;
+    Ok(values.as_array().ok_or("Modrinth повернув некоректний список версій")?.iter().map(asset_version_from_value).collect())
+}
+
+#[tauri::command]
+pub async fn install_modrinth_asset_version(app: AppHandle, id: String, project_id: String, version_id: String, asset_type: String) -> Result<String, String> {
+    if !valid_component(&project_id) || !valid_component(&version_id) { return Err("Некоректний ID проєкту або версії.".into()); }
+    if asset_type != "shader" && asset_type != "resourcepack" { return Err("Невідомий тип контенту.".into()); }
+    let item = find_instance(&app, &id)?;
+    let c = client()?;
+    let version = get_json(&c, &format!("{API}/version/{version_id}")).await?;
+    if version["project_id"].as_str() != Some(project_id.as_str()) { return Err("Вибрана версія не належить цьому проєкту.".into()); }
+    let supported: Vec<String> = version["game_versions"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+    if !supported.iter().any(|v| v == &item.version) { return Err(format!("Ця версія контенту не сумісна з Minecraft {}.", item.version)); }
+    let file = version["files"].as_array().and_then(|a| a.iter().find(|f| f["primary"].as_bool()==Some(true)).or_else(|| a.first())).ok_or("Файл версії не знайдено")?;
+    let name = file["filename"].as_str().ok_or("Файл без назви")?;
+    if asset_type == "shader" { safe_shader_filename(name)?; } else { safe_resourcepack_filename(name)?; }
+    let url = file["url"].as_str().ok_or("Файл без URL")?;
+    if !url.starts_with("https://") { return Err("Modrinth повернув небезпечне посилання.".into()); }
+    if file["size"].as_u64().unwrap_or(0) > MAX_FILE as u64 { return Err("Файл перевищує ліміт 512 MB.".into()); }
+    let folder = if asset_type == "shader" { "shaderpacks" } else { "resourcepacks" };
+    let dir = instance_dir(&app, &item)?.join(folder);
+    fs::create_dir_all(&dir).map_err(e2s)?;
+    let target = dir.join(name);
+    if target.exists() { return Err("Файл із такою назвою вже існує у збірці.".into()); }
+    let bytes = c.get(url).send().await.map_err(e2s)?.error_for_status().map_err(e2s)?.bytes().await.map_err(e2s)?;
+    if bytes.len() > MAX_FILE { return Err("Файл перевищує ліміт 512 MB.".into()); }
+    if let Some(expected) = file["hashes"]["sha1"].as_str() {
+        let got = format!("{:x}", sha1::Sha1::digest(&bytes));
+        if !got.eq_ignore_ascii_case(expected) { return Err("Перевірка SHA-1 не пройдена. Файл не встановлено.".into()); }
+    }
+    let tmp = target.with_extension("zip.offgrid-tmp");
+    fs::write(&tmp, &bytes).map_err(e2s)?;
+    fs::rename(tmp, &target).map_err(e2s)?;
+    if asset_type == "shader" {
+        let mut manifest = read_shader_manifest(&dir); manifest.entry(project_id).or_default().push(name.to_string()); write_shader_manifest(&dir, &manifest)?;
+    } else {
+        let mut manifest = read_resourcepack_manifest(&dir); manifest.entry(project_id).or_default().push(name.to_string()); write_resourcepack_manifest(&dir, &manifest)?;
+    }
+    Ok(format!("Версію «{}» встановлено у {folder}.", version["name"].as_str().unwrap_or(name)))
+}

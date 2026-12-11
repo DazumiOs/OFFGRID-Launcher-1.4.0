@@ -1,3 +1,8 @@
+## 1.6.18
+- Додано детальні сторінки Modrinth для шейдерів і ресурспаків.
+- Додано перегляд опису, автора, статистики, галереї та доступних версій.
+- Додано встановлення конкретної сумісної версії з перевіркою SHA-1.
+
 # OffGrid Launcher 1.6.17
 
 - Fixed the maintenance settings shortcut to call the existing `openDiagnostics` handler.
