@@ -7,6 +7,15 @@ mod store;
 mod snapshots;
 mod zerotier;
 
+/// Entry point used by the Windows-only elevated ZeroTier helper mode.
+pub fn run_zerotier_helper_mode(args: &[String]) -> bool {
+    #[cfg(target_os = "windows")]
+    { zerotier::run_zerotier_helper_mode(args) }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = args; false }
+}
+
+
 use store::{e2s, Instance, Settings};
 use tauri::AppHandle;
 use tauri::{Manager, WindowEvent};

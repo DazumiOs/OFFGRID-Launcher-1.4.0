@@ -41,6 +41,11 @@ fn cli_path() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "windows")]
+fn system_sc_path() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32/sc.exe")
+}
+
+#[cfg(target_os = "windows")]
 fn run_cli(args: &[&str]) -> Result<Output, String> {
     let path = cli_path().ok_or_else(|| "Не знайдено zerotier-cli. Перевір, чи встановлено ZeroTier One.".to_string())?;
     let result = if path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("bat")).unwrap_or(false) {
@@ -134,7 +139,11 @@ fn parse_peers(text: &str) -> Vec<ZeroTierPeer> {
     text.lines().filter_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if fields.len() < 6 || fields[0] != "200" || fields[1] != "listpeers" { return None; }
-        Some(ZeroTierPeer { id: fields[2].to_string(), role: fields[3].to_string(), latency: fields[4].to_string(), version: fields[5].to_string(), path: fields.get(6).copied().unwrap_or("-").to_string() })
+        let id = fields[2];
+        if id.len() != 10 || !id.chars().all(|c| c.is_ascii_hexdigit()) { return None; }
+        let path = fields.get(6).copied().unwrap_or("-");
+        if fields[3].eq_ignore_ascii_case("PLANET") || path.to_ascii_uppercase().contains("PLANET") { return None; }
+        Some(ZeroTierPeer { id: id.to_string(), role: fields[3].to_string(), latency: fields[4].to_string(), version: fields[5].to_string(), path: path.to_string() })
     }).collect()
 }
 
@@ -154,73 +163,178 @@ fn cached_status() -> Option<ZeroTierStatus> {
 }
 
 #[cfg(target_os = "windows")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ZeroTierHelperJob {
+    commands: Vec<ZeroTierHelperCommand>,
+    response_path: PathBuf,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ZeroTierHelperCommand {
+    program: PathBuf,
+    args: Vec<String>,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ZeroTierHelperResponse {
+    outputs: Vec<String>,
+    error: Option<String>,
+}
+
+#[cfg(target_os = "windows")]
 fn run_cli_sequence_elevated(commands: &[Vec<String>]) -> Result<Vec<String>, String> {
-    let path = cli_path().ok_or_else(|| "Не знайдено zerotier-cli. Перевір, чи встановлено ZeroTier One.".to_string())?;
-    if !path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("bat")).unwrap_or(false) {
-        return Err("Не знайдено zerotier-cli.bat для безпечного запуску з UAC.".into());
-    }
-
-    // Execute the CLI in a genuinely elevated PowerShell process and write
-    // UTF-8 output files. This avoids nested cmd/PowerShell encoding/quoting
-    // issues that could make joined networks appear absent.
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-    let prefix = format!("offgrid-zt-{}-{stamp}", std::process::id());
-    let script_path = std::env::temp_dir().join(format!("{prefix}.ps1"));
-    let ps_quote = |value: &str| -> String { value.replace('\'', "''") };
-    let cli = ps_quote(&path.to_string_lossy());
-    let mut outputs = Vec::new();
-    let mut script = String::from("$ErrorActionPreference = 'Stop'\r\n");
-    script.push_str(&format!("$cli = '{cli}'\r\n"));
-    script.push_str("# Keep CLI error text for the caller; a non-zero CLI exit must not hide diagnostics.\r\n");
-
-    for (index, args) in commands.iter().enumerate() {
-        if args.iter().any(|arg| arg.contains('"') || arg.contains('\'') || arg.contains('\r') || arg.contains('\n') || arg.contains('&') || arg.contains('|') || arg.contains('>') || arg.contains('<') || arg.contains(';')) {
+    let cli = cli_path().ok_or_else(|| "Не знайдено zerotier-cli. Перевір, чи встановлено ZeroTier One.".to_string())?;
+    let mut helper_commands = Vec::with_capacity(commands.len());
+    for args in commands {
+        if args.iter().any(|arg| arg.contains('\r') || arg.contains('\n') || arg.contains('\0')) {
             return Err("Некоректний аргумент команди ZeroTier.".into());
         }
-        let out = std::env::temp_dir().join(format!("{prefix}-{index}.out"));
-        outputs.push(out.clone());
-        let out_ps = ps_quote(&out.to_string_lossy());
-        let args_ps = args.iter().map(|arg| format!("'{}'", ps_quote(arg))).collect::<Vec<_>>().join(", ");
-        script.push_str(&format!(
-            "$result = @(& $cli {args_ps} 2>&1); $exitCode = $LASTEXITCODE; $text = ($result | Out-String); [System.IO.File]::WriteAllText('{out_ps}', ($text + \"`n__OFFGRID_EXITCODE=\" + $exitCode), (New-Object System.Text.UTF8Encoding($false)))\r\n"
-        ));
+        helper_commands.push(ZeroTierHelperCommand { program: cli.clone(), args: args.clone() });
     }
-    script.push_str("exit 0\r\n");
-    std::fs::write(&script_path, script)
-        .map_err(|e| format!("Не вдалося підготувати запит UAC: {e}"))?;
+    run_elevated_helper(helper_commands)
+}
 
-    let script_arg = format!(
-        r#"$childArgs = '-NoProfile -ExecutionPolicy Bypass -File "{}"'; Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs -Wait -PassThru | Out-Null"#,
-        ps_quote(&script_path.to_string_lossy())
-    );
-    let result = hidden_command("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script_arg])
-        .output();
+// Native Windows elevation: the same GUI executable is relaunched with a private
+// helper argument. No PowerShell or visible console is involved.
+#[cfg(target_os = "windows")]
+fn run_elevated_helper(commands: Vec<ZeroTierHelperCommand>) -> Result<Vec<String>, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
 
-    let _ = std::fs::remove_file(&script_path);
-    let output = result.map_err(|e| format!("Не вдалося відкрити системний запит UAC: {e}"))?;
-    if !output.status.success() {
-        let _ = outputs.iter().try_for_each(std::fs::remove_file);
-        return Err("Операцію скасовано або Windows не надала права адміністратора. Підтверди запит UAC та повтори дію.".into());
+    #[repr(C)]
+    struct ShellExecuteInfoW {
+        cb_size: u32, f_mask: u32, hwnd: *mut std::ffi::c_void,
+        lp_verb: *const u16, lp_file: *const u16, lp_parameters: *const u16,
+        lp_directory: *const u16, n_show: i32, h_inst_app: *mut std::ffi::c_void,
+        lp_id_list: *mut std::ffi::c_void, lp_class: *const u16,
+        hkey_class: *mut std::ffi::c_void, dw_hot_key: u32,
+        h_icon_or_monitor: *mut std::ffi::c_void, h_process: *mut std::ffi::c_void,
+    }
+    #[link(name = "shell32")]
+    extern "system" { fn ShellExecuteExW(info: *mut ShellExecuteInfoW) -> i32; }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn WaitForSingleObject(handle: *mut std::ffi::c_void, millis: u32) -> u32;
+        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        fn GetLastError() -> u32;
     }
 
-    let mut results = Vec::with_capacity(outputs.len());
-    for out in &outputs {
-        let contents = match std::fs::read_to_string(out) {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = outputs.iter().try_for_each(std::fs::remove_file);
-                return Err(format!("Підвищений процес ZeroTier не створив результат команди ({}): {error}", out.display()));
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let base = format!("offgrid-zt-helper-{}-{stamp}", std::process::id());
+    let job_path = std::env::temp_dir().join(format!("{base}.json"));
+    let response_path = std::env::temp_dir().join(format!("{base}.result.json"));
+    let job = ZeroTierHelperJob { commands, response_path: response_path.clone() };
+    let serialized = serde_json::to_vec(&job).map_err(|e| format!("Не вдалося підготувати операцію ZeroTier: {e}"))?;
+    std::fs::write(&job_path, serialized).map_err(|e| format!("Не вдалося створити запит ZeroTier: {e}"))?;
+
+    let exe = std::env::current_exe().map_err(|e| format!("Не вдалося визначити шлях OffGrid: {e}"))?;
+    let wide = |value: &std::ffi::OsStr| -> Vec<u16> { value.encode_wide().chain(std::iter::once(0)).collect() };
+    let verb = wide(std::ffi::OsStr::new("runas"));
+    let file = wide(exe.as_os_str());
+    let params_string = format!("--offgrid-zerotier-helper \"{}\"", job_path.to_string_lossy());
+    let params = wide(std::ffi::OsStr::new(&params_string));
+    let mut info = ShellExecuteInfoW {
+        cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
+        f_mask: 0x00000040, // SEE_MASK_NOCLOSEPROCESS
+        hwnd: ptr::null_mut(), lp_verb: verb.as_ptr(), lp_file: file.as_ptr(),
+        lp_parameters: params.as_ptr(), lp_directory: ptr::null(), n_show: 0, // SW_HIDE
+        h_inst_app: ptr::null_mut(), lp_id_list: ptr::null_mut(), lp_class: ptr::null(),
+        hkey_class: ptr::null_mut(), dw_hot_key: 0, h_icon_or_monitor: ptr::null_mut(),
+        h_process: ptr::null_mut(),
+    };
+    let launched = unsafe { ShellExecuteExW(&mut info) };
+    if launched == 0 {
+        let error = unsafe { GetLastError() };
+        let _ = std::fs::remove_file(&job_path);
+        return Err(if error == 1223 { "Операцію скасовано: дозвіл адміністратора не надано.".into() } else { format!("Не вдалося запросити права Windows (код {error}).") });
+    }
+    let process = info.h_process;
+    if process.is_null() {
+        let _ = std::fs::remove_file(&job_path);
+        return Err("Windows не повернула дескриптор допоміжного процесу ZeroTier.".into());
+    }
+    unsafe { WaitForSingleObject(process, 0xFFFF_FFFF); }
+    let mut exit_code = 1u32;
+    unsafe { GetExitCodeProcess(process, &mut exit_code); CloseHandle(process); }
+    let _ = std::fs::remove_file(&job_path);
+    if exit_code != 0 {
+        let _ = std::fs::remove_file(&response_path);
+        return Err("Допоміжний процес ZeroTier завершився з помилкою. Перевір службу ZeroTier та права доступу до authtoken.secret.".into());
+    }
+    let response_bytes = std::fs::read(&response_path).map_err(|e| format!("Не вдалося прочитати результат ZeroTier: {e}"))?;
+    let _ = std::fs::remove_file(&response_path);
+    let response: ZeroTierHelperResponse = serde_json::from_slice(&response_bytes).map_err(|e| format!("Некоректна відповідь допоміжного процесу ZeroTier: {e}"))?;
+    if let Some(error) = response.error { return Err(error); }
+    Ok(response.outputs)
+}
+
+#[cfg(target_os = "windows")]
+pub fn run_zerotier_helper_mode(args: &[String]) -> bool {
+    if args.get(1).map(String::as_str) != Some("--offgrid-zerotier-helper") { return false; }
+    let mut response_path_for_error: Option<PathBuf> = None;
+    let exit_code = (|| -> Result<(), String> {
+        let job_path = args.get(2).ok_or_else(|| "Не вказано файл завдання.".to_string())?;
+        let supplied_job = PathBuf::from(job_path);
+        let temp_root = std::env::temp_dir();
+        if supplied_job.parent() != Some(temp_root.as_path()) || !supplied_job.file_name().and_then(|v| v.to_str()).map(|v| v.starts_with("offgrid-zt-helper-") && v.ends_with(".json")).unwrap_or(false) {
+            return Err("Недозволене розташування завдання ZeroTier.".into());
+        }
+        let job: ZeroTierHelperJob = serde_json::from_slice(&std::fs::read(&supplied_job).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        response_path_for_error = Some(job.response_path.clone());
+        if job.commands.is_empty() || job.commands.len() > 4 || job.response_path.parent() != Some(temp_root.as_path()) {
+            return Err("Некоректне завдання ZeroTier.".into());
+        }
+        let allowed_cli = cli_path();
+        if !job.response_path.file_name().and_then(|v| v.to_str()).map(|v| v.starts_with("offgrid-zt-helper-") && v.ends_with(".result.json")).unwrap_or(false) {
+            return Err("Недозволений файл результату ZeroTier.".into());
+        }
+        let mut outputs = Vec::with_capacity(job.commands.len());
+        for command in job.commands {
+            let path = command.program;
+            let is_cli = allowed_cli.as_ref().map(|allowed| allowed == &path).unwrap_or(false);
+            let is_sc = path == system_sc_path();
+            let allowed_cli_args = if command.args.len() == 1 {
+                matches!(command.args[0].as_str(), "status" | "listnetworks" | "listpeers")
+            } else if command.args.len() == 2 {
+                matches!(command.args[0].as_str(), "join" | "leave")
+                    && command.args[1].len() == 16
+                    && command.args[1].chars().all(|c| c.is_ascii_hexdigit())
+            } else { false };
+            let allowed_sc_args = (command.args.len() == 2 && command.args[0] == "start" && command.args[1] == "ZeroTierOneService")
+                || (command.args.len() == 4 && command.args[0] == "config" && command.args[1] == "ZeroTierOneService" && command.args[2] == "start=" && matches!(command.args[3].as_str(), "auto" | "demand"));
+            if !((is_cli && allowed_cli_args) || (is_sc && allowed_sc_args)) {
+                return Err("Допоміжний процес відхилив невідому команду. Дозволені лише операції ZeroTier.".into());
             }
-        };
-        let _ = std::fs::remove_file(out);
-        let text = contents.lines()
-            .filter(|line| !line.starts_with("__OFFGRID_EXITCODE="))
-            .collect::<Vec<_>>().join("\n");
-        results.push(text.trim().trim_start_matches('\u{feff}').to_string());
+            let result = if path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("bat")).unwrap_or(false) {
+                hidden_command("cmd.exe").arg("/D").arg("/C").arg(&path).args(&command.args).output()
+            } else { hidden_command(&path).args(&command.args).output() };
+            let output = result.map_err(|e| format!("Не вдалося виконати {}: {e}", path.display()))?;
+            let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if !stderr.trim().is_empty() { if !text.is_empty() { text.push('\n'); } text.push_str(stderr.trim()); }
+            if !output.status.success() {
+                return Err(if text.trim().is_empty() { format!("Команда завершилася з кодом {}.", output.status) } else { text.trim().to_string() });
+            }
+            outputs.push(text.trim().trim_start_matches('\u{feff}').to_string());
+        }
+        let response = ZeroTierHelperResponse { outputs, error: None };
+        let bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
+        std::fs::write(&job.response_path, bytes).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    match exit_code {
+        Ok(()) => std::process::exit(0),
+        Err(error) => {
+            let response = ZeroTierHelperResponse { outputs: Vec::new(), error: Some(error) };
+            if let (Ok(bytes), Some(response_path)) = (serde_json::to_vec(&response), response_path_for_error) {
+                if std::fs::write(response_path, bytes).is_ok() { std::process::exit(0); }
+            }
+            std::process::exit(1)
+        }
     }
-    Ok(results)
 }
 
 #[cfg(target_os = "windows")]
@@ -331,9 +445,8 @@ pub async fn leave_zerotier_network(network_id: String) -> Result<String, String
 fn start_service_sync() -> Result<String, String> {
     #[cfg(target_os = "windows")]
     { if cli_path().is_none() { return Err("ZeroTier One не встановлено. Встанови його з офіційного сайту.".into()); } if service_running() { return Ok("Служба ZeroTier уже запущена.".into()); }
-      let script = "Start-Process -FilePath 'sc.exe' -ArgumentList @('start','ZeroTierOneService') -Verb RunAs -Wait";
-      hidden_command("powershell.exe").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script]).spawn().map_err(|e| format!("Не вдалося відкрити запит UAC: {e}. Запусти ZeroTier вручну через Служби Windows."))?;
-      Ok("Запит на запуск служби надіслано. Підтверди UAC; OffGrid перевірить стан автоматично. Якщо служба не запуститься, скористайся інструкцією ручного запуску.".into()) }
+      run_elevated_helper(vec![ZeroTierHelperCommand { program: system_sc_path(), args: vec!["start".into(), "ZeroTierOneService".into()] }])?;
+      Ok("Службу ZeroTier запущено. Статус буде оновлено автоматично.".into()) }
     #[cfg(not(target_os = "windows"))]
     { Err("Інтеграція доступна лише у Windows.".into()) }
 }
@@ -364,7 +477,7 @@ pub fn open_zerotier_services() -> Result<(), String> {
 
 fn autostart_sync(enabled: bool) -> Result<String, String> {
     #[cfg(target_os = "windows")]
-    { if cli_path().is_none() { return Err("ZeroTier One не встановлено.".into()); } let mode = if enabled { "auto" } else { "demand" }; let script = format!("Start-Process -FilePath 'sc.exe' -ArgumentList @('config','ZeroTierOneService','start=','{}') -Verb RunAs -Wait", mode); hidden_command("powershell.exe").args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script]).spawn().map_err(|e| format!("Не вдалося запросити зміну автозапуску: {e}"))?; Ok("Запит на зміну автозапуску надіслано. Підтверди UAC Windows.".into()) }
+    { if cli_path().is_none() { return Err("ZeroTier One не встановлено.".into()); } let mode = if enabled { "auto" } else { "demand" }; run_elevated_helper(vec![ZeroTierHelperCommand { program: system_sc_path(), args: vec!["config".into(), "ZeroTierOneService".into(), "start=".into(), mode.into()] }])?; Ok("Налаштування автозапуску ZeroTier оновлено.".into()) }
     #[cfg(not(target_os = "windows"))]
     { let _ = enabled; Err("Інтеграція доступна лише у Windows.".into()) }
 }

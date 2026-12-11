@@ -1,3 +1,10 @@
+# OffGrid Launcher 1.6.30 — Native ZeroTier Helper
+
+- Replaced the PowerShell-based elevated ZeroTier command runner with a native Windows UAC helper mode in the OffGrid executable.
+- Runs elevated ZeroTier CLI and Windows service configuration commands without visible PowerShell or CMD windows.
+- Preserves the existing ZeroTier network detection, parsing, status cache, and UI command contracts.
+- UAC cancellation is reported as a normal cancelled operation.
+
 # OffGrid Launcher 1.6.29 — ZeroTier UAC quoting fix
 
 - Fixed invalid Rust string escaping in the elevated PowerShell launch command.
