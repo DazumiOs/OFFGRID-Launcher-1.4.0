@@ -26,12 +26,14 @@ pub struct ZeroTierStatus {
 fn cli_path() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(program_files) = std::env::var_os("ProgramFiles(x86)") {
-        candidates.push(PathBuf::from(program_files).join("ZeroTier/One/zerotier-cli.bat"));
-        candidates.push(PathBuf::from(program_files).join("ZeroTier/One/zerotier-cli.exe"));
+        let base = PathBuf::from(program_files);
+        candidates.push(base.join("ZeroTier/One/zerotier-cli.bat"));
+        candidates.push(base.join("ZeroTier/One/zerotier-cli.exe"));
     }
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
-        candidates.push(PathBuf::from(program_files).join("ZeroTier/One/zerotier-cli.bat"));
-        candidates.push(PathBuf::from(program_files).join("ZeroTier/One/zerotier-cli.exe"));
+        let base = PathBuf::from(program_files);
+        candidates.push(base.join("ZeroTier/One/zerotier-cli.bat"));
+        candidates.push(base.join("ZeroTier/One/zerotier-cli.exe"));
     }
     candidates.into_iter().find(|path| path.is_file())
 }
