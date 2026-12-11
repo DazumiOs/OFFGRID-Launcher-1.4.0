@@ -1,3 +1,11 @@
+# OffGrid Launcher 1.6.28 — ZeroTier Network Detection Fix
+
+- Reworked elevated ZeroTier CLI execution: the CLI now runs inside a dedicated UAC-elevated PowerShell process.
+- Captures command output directly to UTF-8 files to avoid nested cmd/PowerShell encoding and quoting problems.
+- Preserves CLI error output so token/permission failures are reported instead of silently appearing as an empty network list.
+- Made `listnetworks` parsing tolerant of a UTF-8 BOM and column layout variations; extracts Network ID, name, status and managed IP addresses.
+- Shows a diagnostic message if the CLI responds but no network rows can be parsed.
+
 # OffGrid Launcher 1.6.27 — ZeroTier Address Parsing Fix
 
 - Hardened `zerotier-cli listnetworks` parsing: managed IPv4/IPv6 addresses are detected across trailing columns instead of assuming a fixed column.

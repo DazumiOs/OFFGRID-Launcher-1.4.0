@@ -93,36 +93,42 @@ fn is_managed_address(value: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 fn parse_networks(text: &str) -> Vec<ZeroTierNetwork> {
-    // `zerotier-cli listnetworks` is a column-oriented text response. Do not
-    // assume managed addresses always occupy exactly column 8: CLI versions
-    // and network names can shift the trailing columns.
+    // Normalize BOM/whitespace and locate the Network ID instead of relying
+    // on a fixed column offset across ZeroTier CLI releases.
     text.lines().filter_map(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
+        let clean = line.trim().trim_start_matches('\u{feff}');
+        let fields: Vec<&str> = clean.split_whitespace().collect();
         if fields.len() < 6 || fields.get(0).copied() != Some("200")
-            || fields.get(1).copied() != Some("listnetworks")
-            || fields[2].len() != 16
-            || !fields[2].chars().all(|c| c.is_ascii_hexdigit()) {
+            || fields.get(1).copied() != Some("listnetworks") {
             return None;
         }
+        let id_index = fields.iter().position(|field| field.len() == 16 && field.chars().all(|c| c.is_ascii_hexdigit()))?;
+        if id_index + 3 >= fields.len() { return None; }
 
+        // Standard output: 200 listnetworks <id> <name> <mac> <status> <type> <dev> <addresses>
+        let id = fields[id_index].to_string();
+        let name = fields.get(id_index + 1).copied().filter(|v| *v != "-").unwrap_or("Без назви").to_string();
+        let status = fields.get(id_index + 3).copied().unwrap_or("unknown").to_string();
         let mut assigned_addresses: Vec<String> = fields.iter()
-            .skip(6)
+            .skip(id_index + 6)
             .flat_map(|field| field.split(','))
             .map(|value| value.trim().trim_end_matches(','))
             .filter(|value| is_managed_address(value))
             .map(str::to_string)
             .collect();
+        if assigned_addresses.is_empty() {
+            assigned_addresses = fields.iter().skip(id_index + 5)
+                .flat_map(|field| field.split(','))
+                .map(|value| value.trim().trim_end_matches(','))
+                .filter(|value| is_managed_address(value))
+                .map(str::to_string).collect();
+        }
         assigned_addresses.sort();
         assigned_addresses.dedup();
-
-        Some(ZeroTierNetwork {
-            id: fields[2].to_string(),
-            name: fields.get(3).copied().filter(|v| *v != "-").unwrap_or("Без назви").to_string(),
-            status: fields.get(5).copied().unwrap_or("unknown").to_string(),
-            assigned_addresses,
-        })
+        Some(ZeroTierNetwork { id, name, status, assigned_addresses })
     }).collect()
 }
+
 #[cfg(target_os = "windows")]
 fn parse_peers(text: &str) -> Vec<ZeroTierPeer> {
     text.lines().filter_map(|line| {
@@ -151,48 +157,68 @@ fn cached_status() -> Option<ZeroTierStatus> {
 fn run_cli_sequence_elevated(commands: &[Vec<String>]) -> Result<Vec<String>, String> {
     let path = cli_path().ok_or_else(|| "Не знайдено zerotier-cli. Перевір, чи встановлено ZeroTier One.".to_string())?;
     if !path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("bat")).unwrap_or(false) {
-        return Err("Не знайдено zerotier-cli.bat для запуску з UAC.".into());
+        return Err("Не знайдено zerotier-cli.bat для безпечного запуску з UAC.".into());
     }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+
+    // Execute the CLI in a genuinely elevated PowerShell process and write
+    // UTF-8 output files. This avoids nested cmd/PowerShell encoding/quoting
+    // issues that could make joined networks appear absent.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
     let prefix = format!("offgrid-zt-{}-{stamp}", std::process::id());
-    let batch_path = std::env::temp_dir().join(format!("{prefix}.cmd"));
     let script_path = std::env::temp_dir().join(format!("{prefix}.ps1"));
-    let cli = path.to_string_lossy().replace('"', "\"\"");
-    let mut batch = String::from("@echo off\r\n");
+    let ps_quote = |value: &str| -> String { value.replace('\'', "''") };
+    let cli = ps_quote(&path.to_string_lossy());
     let mut outputs = Vec::new();
+    let mut script = String::from("$ErrorActionPreference = 'Stop'\r\n");
+    script.push_str(&format!("$cli = '{cli}'\r\n"));
+    script.push_str("# Keep CLI error text for the caller; a non-zero CLI exit must not hide diagnostics.\r\n");
+
     for (index, args) in commands.iter().enumerate() {
-        if args.iter().any(|arg| arg.contains('"') || arg.contains('\r') || arg.contains('\n') || arg.contains('&') || arg.contains('|') || arg.contains('>') || arg.contains('<')) {
+        if args.iter().any(|arg| arg.contains('"') || arg.contains('\'') || arg.contains('\r') || arg.contains('\n') || arg.contains('&') || arg.contains('|') || arg.contains('>') || arg.contains('<') || arg.contains(';')) {
             return Err("Некоректний аргумент команди ZeroTier.".into());
         }
         let out = std::env::temp_dir().join(format!("{prefix}-{index}.out"));
-        batch.push_str(&format!("\"{cli}\" {} > \"{}\" 2>&1\r\n", args.join(" "), out.to_string_lossy()));
-        outputs.push(out);
+        outputs.push(out.clone());
+        let out_ps = ps_quote(&out.to_string_lossy());
+        let args_ps = args.iter().map(|arg| format!("'{}'", ps_quote(arg))).collect::<Vec<_>>().join(", ");
+        script.push_str(&format!(
+            "$result = @(& $cli {args_ps} 2>&1); $exitCode = $LASTEXITCODE; $text = ($result | Out-String); [System.IO.File]::WriteAllText('{out_ps}', ($text + \"`n__OFFGRID_EXITCODE=\" + $exitCode), (New-Object System.Text.UTF8Encoding($false)))\r\n"
+        ));
     }
-    std::fs::write(&batch_path, batch).map_err(|e| format!("Не вдалося підготувати команди ZeroTier: {e}"))?;
-    let batch_ps = batch_path.to_string_lossy().replace('\'', "''");
-    let mut script = format!("$p = Start-Process -FilePath $env:ComSpec -ArgumentList @('/C', '\"{batch_ps}\"') -Verb RunAs -Wait -PassThru; ");
-    for (index, out) in outputs.iter().enumerate() {
-        let out_ps = out.to_string_lossy().replace('\'', "''");
-        script.push_str(&format!("Write-Output '__OFFGRID_RESULT_{index}__'; if (Test-Path '{out_ps}') {{ Get-Content -Raw '{out_ps}'; Remove-Item '{out_ps}' -Force }}; "));
-    }
-    script.push_str("exit $p.ExitCode");
-    std::fs::write(&script_path, script).map_err(|e| format!("Не вдалося підготувати запит UAC: {e}"))?;
-    let result = hidden_command("powershell.exe").args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script_path).output();
+    script.push_str("exit 0\r\n");
+    std::fs::write(&script_path, script)
+        .map_err(|e| format!("Не вдалося підготувати запит UAC: {e}"))?;
+
+    let script_arg = format!(
+        "$childArgs = '-NoProfile -ExecutionPolicy Bypass -File \\"{}\\"'; Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs -Wait -PassThru | Out-Null",
+        script_path.to_string_lossy()
+    );
+    let result = hidden_command("powershell.exe")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script_arg])
+        .output();
+
     let _ = std::fs::remove_file(&script_path);
-    let _ = std::fs::remove_file(&batch_path);
     let output = result.map_err(|e| format!("Не вдалося відкрити системний запит UAC: {e}"))?;
     if !output.status.success() {
         let _ = outputs.iter().try_for_each(std::fs::remove_file);
         return Err("Операцію скасовано або Windows не надала права адміністратора. Підтверди запит UAC та повтори дію.".into());
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut results = Vec::new();
-    for index in 0..commands.len() {
-        let marker = format!("__OFFGRID_RESULT_{index}__");
-        let part = text.split(&marker).nth(1).unwrap_or("");
-        let next_marker = format!("__OFFGRID_RESULT_{}__", index + 1);
-        let part = part.split(&next_marker).next().unwrap_or(part).trim().to_string();
-        results.push(part);
+
+    let mut results = Vec::with_capacity(outputs.len());
+    for out in &outputs {
+        let contents = match std::fs::read_to_string(out) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = outputs.iter().try_for_each(std::fs::remove_file);
+                return Err(format!("Підвищений процес ZeroTier не створив результат команди ({}): {error}", out.display()));
+            }
+        };
+        let _ = std::fs::remove_file(out);
+        let text = contents.lines()
+            .filter(|line| !line.starts_with("__OFFGRID_EXITCODE="))
+            .collect::<Vec<_>>().join("\n");
+        results.push(text.trim().trim_start_matches('\u{feff}').to_string());
     }
     Ok(results)
 }
@@ -231,7 +257,13 @@ fn status_with_cli(elevated: bool) -> Result<ZeroTierStatus, String> {
         status.networks = parse_networks(&outputs[1]);
         status.peers = parse_peers(&outputs[2]);
         status.cli_available = true;
-        status.message = "ZeroTier працює. Дані мереж оновлено.".into();
+        status.message = if outputs[1].contains("200 listnetworks") && status.networks.is_empty() {
+            format!("ZeroTier CLI відповів, але OffGrid не зміг розібрати список мереж. Відповідь CLI: {}", outputs[1].trim())
+        } else if status.networks.is_empty() {
+            "ZeroTier CLI доступний, але не повернув підключених мереж. Перевір авторизацію та стан мереж у ZeroTier.".into()
+        } else {
+            "ZeroTier працює. Дані мереж оновлено.".into()
+        };
     }
     Ok(status)
 }
@@ -278,7 +310,7 @@ fn join_sync(network_id: String) -> Result<String, String> {
     let id = network_id.trim().to_string();
     if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) { return Err("Network ID має містити рівно 16 шістнадцяткових символів.".into()); }
     #[cfg(target_os = "windows")]
-    { if !service_running() { return Err("Служба ZeroTier не запущена. Запусти її кнопкою або вручну через Служби Windows.".into()); } let outputs = run_cli_sequence_elevated(&[vec!["join".into(), id.clone()], vec!["status".into()], vec!["listnetworks".into()], vec!["listpeers".into()]])?; if outputs[0].to_lowercase().contains("error") { return Err(outputs[0].trim().to_string()); } let mut status = status_with_outputs(outputs[1..].to_vec()); status.service_running = true; cache_status(&status); Ok("Запит на підключення надіслано. Дані мереж оновлено. Якщо мережа приватна, власник має авторизувати цей пристрій у ZeroTier Central.".into()) }
+    { if !service_running() { return Err("Служба ZeroTier не запущена. Запусти її кнопкою або вручну через Служби Windows.".into()); } let outputs = run_cli_sequence_elevated(&[vec!["join".into(), id.clone()], vec!["status".into()], vec!["listnetworks".into()], vec!["listpeers".into()]])?; if ["error", "authtoken.secret", "not found or readable", "401"].iter().any(|needle| outputs[0].to_lowercase().contains(needle)) { return Err(outputs[0].trim().to_string()); } let mut status = status_with_outputs(outputs[1..].to_vec()); status.service_running = true; cache_status(&status); Ok("Запит на підключення надіслано. Дані мереж оновлено. Якщо мережа приватна, власник має авторизувати цей пристрій у ZeroTier Central.".into()) }
     #[cfg(not(target_os = "windows"))]
     { let _ = id; Err("Інтеграція доступна лише у Windows.".into()) }
 }
