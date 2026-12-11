@@ -191,8 +191,8 @@ fn run_cli_sequence_elevated(commands: &[Vec<String>]) -> Result<Vec<String>, St
         .map_err(|e| format!("Не вдалося підготувати запит UAC: {e}"))?;
 
     let script_arg = format!(
-        "$childArgs = '-NoProfile -ExecutionPolicy Bypass -File \\"{}\\"'; Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs -Wait -PassThru | Out-Null",
-        script_path.to_string_lossy()
+        r#"$childArgs = '-NoProfile -ExecutionPolicy Bypass -File "{}"'; Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs -Wait -PassThru | Out-Null"#,
+        ps_quote(&script_path.to_string_lossy())
     );
     let result = hidden_command("powershell.exe")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script_arg])

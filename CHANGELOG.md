@@ -1,3 +1,9 @@
+# OffGrid Launcher 1.6.29 — ZeroTier UAC quoting fix
+
+- Fixed invalid Rust string escaping in the elevated PowerShell launch command.
+- Uses a Rust raw string literal and safely quotes the temporary script path for PowerShell.
+- Preserves the ZeroTier network parsing changes from 1.6.28.
+
 # OffGrid Launcher 1.6.28 — ZeroTier Network Detection Fix
 
 - Reworked elevated ZeroTier CLI execution: the CLI now runs inside a dedicated UAC-elevated PowerShell process.
