@@ -16,6 +16,7 @@ type InstanceDiagnostics = { latest_log: string; latest_crash_name: string; late
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type WorldInfo = { name: string; size_bytes: number };
+type SnapshotInfo = { id: string; created: string; size: number; name: string };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
 type DependencyIssue = { mod_title: string; dependency_title: string; status: string; detail: string };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
@@ -25,7 +26,7 @@ type AssetDetails = { project_id:string; icon_url?:string; title:string; descrip
 type AssetVersion = { version_id:string; name:string; game_versions:string[]; loaders:string[]; version_type:string; date_published:string; downloads:number; changelog:string };
 type Progress = { stage: string; done: number; total: number };
 type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackdetails" | "assetdetails" | "modpackinstall" | "skinsinstall" | "importchoice";
-type MainView = "dashboard" | "home" | "worlds" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
+type MainView = "dashboard" | "home" | "worlds" | "snapshots" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
 
@@ -243,6 +244,9 @@ export default function App() {
   const [localResourcepacks, setLocalResourcepacks] = useState<LocalMod[]>([]);
   const [localResourcepackQuery, setLocalResourcepackQuery] = useState("");
   const [worlds, setWorlds] = useState<WorldInfo[]>([]);
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [testVersions, setTestVersions] = useState<string[]>([]);
   const [worldQuery, setWorldQuery] = useState("");
   const [worldBusy, setWorldBusy] = useState(false);
   const [playerProfiles, setPlayerProfiles] = useState<string[]>(() => { try { const parsed = JSON.parse(localStorage.getItem("offgrid.player-profiles") || "[]"); return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []; } catch { return []; } });
@@ -1255,9 +1259,16 @@ export default function App() {
     if (view === "shaders") void searchShaders();
     if (view === "shaderpacks") void loadLocalShaders();
     if (view === "worlds") void loadWorlds();
+    if (view === "snapshots") { void loadSnapshots(); void loadTestVersions(); }
   }, [view, active?.id, modSort, shaderSort]);
 
   const loadWorlds = async () => { if (!active) return; setWorldBusy(true); try { setWorlds(await invoke<WorldInfo[]>("list_instance_worlds", { id: active.id })); } catch (e) { setNotice(String(e)); } finally { setWorldBusy(false); } };
+  const loadSnapshots = async () => { if (!active) return; try { setSnapshots(await invoke<SnapshotInfo[]>("list_snapshots", { id: active.id })); } catch (e) { setNotice(String(e)); } };
+  const createSnapshot = async () => { if (!active) return; const name = window.prompt("Назва контрольної точки", `Перед змінами · ${new Date().toLocaleString()}`); if (name === null) return; setSnapshotBusy(true); try { await invoke("create_snapshot", { id: active.id, name }); await loadSnapshots(); setNotice("Контрольну точку створено. Світи не включалися."); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
+  const restoreSnapshot = async (item: SnapshotInfo) => { if (!active) return; const ok = await ask(`Відновити «${item.name}»? Поточний стан буде автоматично збережено перед відновленням. Світи не змінюватимуться.`, { title: "Відновлення контрольної точки", kind: "warning", okLabel: "Відновити", cancelLabel: "Скасувати" }); if (!ok) return; setSnapshotBusy(true); try { setNotice(await invoke<string>("restore_snapshot", { id: active.id, snapshotId: item.id })); await loadSnapshots(); await loadLocalMods(); await loadLocalShaders(); await loadLocalResourcepacks(); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
+  const removeSnapshot = async (item: SnapshotInfo) => { if (!active) return; const ok = await ask(`Видалити контрольну точку «${item.name}»?`, { title: "Видалення", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }); if (!ok) return; try { await invoke("delete_snapshot", { id: active.id, snapshotId: item.id }); await loadSnapshots(); } catch (e) { setNotice(String(e)); } };
+  const loadTestVersions = async () => { try { setTestVersions(await invoke<string[]>("list_test_game_versions")); } catch (e) { setNotice(String(e)); } };
+  const installTestVersion = async (version: string) => { const name = window.prompt(`Назва окремої тестової збірки для Minecraft ${version}`, `Snapshot ${version}`); if (!name) return; setSnapshotBusy(true); try { const created = await invoke<Instance>("create_instance", { name, version, loader: "Vanilla" }); setNotice(`Створено окрему збірку ${created.name}. Тепер встановлюю Minecraft ${version}…`); await invoke("install_instance", { id: created.id }); await refresh(created.id); setNotice(`Тестову версію ${version} встановлено в окрему збірку.`); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
   const importWorld = async () => { if (!active) return; const source = await open({ title: "Імпорт світу Minecraft", multiple: false, filters: [{ name: "Архів світу", extensions: ["zip"] }] }); if (typeof source !== "string") return; setWorldBusy(true); try { setNotice(await invoke<string>("import_instance_world", { id: active.id, source })); await loadWorlds(); } catch (e) { setNotice(String(e)); } finally { setWorldBusy(false); } };
   const exportWorld = async (world: WorldInfo) => { if (!active) return; const destination = await save({ title: "Експорт світу Minecraft", defaultPath: `${world.name}.zip`, filters: [{ name: "ZIP архів", extensions: ["zip"] }] }); if (!destination) return; try { setNotice(await invoke<string>("export_instance_world", { id: active.id, name: world.name, destination })); } catch (e) { setNotice(String(e)); } };
   const deleteWorld = async (world: WorldInfo) => { if (!active) return; const ok = await ask(`Видалити світ «${world.name}»? Це не можна скасувати.`, { title: "Видалення світу", kind: "warning", okLabel: "Видалити", cancelLabel: "Скасувати" }); if (!ok) return; try { await invoke("delete_instance_world", { id: active.id, name: world.name }); await loadWorlds(); setNotice(`Світ «${world.name}» видалено.`); } catch (e) { setNotice(String(e)); } };
@@ -1456,6 +1467,7 @@ export default function App() {
               <div className="view-tabs">
                 <button className={view === "home" ? "on" : ""} onClick={() => setView("home")}>Збірка</button>
                 <button className={view === "worlds" ? "on" : ""} onClick={() => { setView("worlds"); void loadWorlds(); }}>Світи</button>
+                <button className={view === "snapshots" ? "on" : ""} onClick={() => { setView("snapshots"); void loadSnapshots(); void loadTestVersions(); }}>Snapshots</button>
                 <button className={view === "mods" ? "on" : ""} onClick={() => setView("mods")}>Модифікації ({active.mods})</button>
                 <button className={view === "modrinth" ? "on" : ""} onClick={() => setView("modrinth")}>Modrinth · Моди</button>
                 <button className={view === "shaders" ? "on" : ""} onClick={() => setView("shaders")}>Шейдери</button>
@@ -1487,7 +1499,7 @@ export default function App() {
                   <span>Логи та звіти про помилки Minecraft</span>
                 </button>
                 <div className="build-info-panel"><b>Інформація про збірку</b><div className="build-info-grid"><span>Версія Minecraft<strong>{active.version}</strong></span><span>Завантажувач<strong>{active.loader}</strong></span><span>Встановлення<strong>{active.installed ? "Готова до запуску" : "Потрібне завантаження"}</strong></span><span>Моди<strong>{active.mods}</strong></span><span>Ідентифікатор<strong>{active.id}</strong></span><span>Світи<strong>{worlds.length} у збірці</strong></span></div><button className="ghost" onClick={() => { setView("worlds"); void loadWorlds(); }}>Керувати світами <ChevronRight size={15}/></button></div>
-              </div> : view === "worlds" ? <div className="local-mods">
+              </div> : view === "snapshots" ? <div className="local-mods"><div className="local-mods-head"><b>Контрольні точки збірки</b><button className="primary" onClick={() => void createSnapshot()} disabled={snapshotBusy || !active.installed}>Створити копію</button></div><p className="lead">Зберігаються моди, конфігурації, ресурспаки та шейдери. Світи (saves) навмисно виключені. Перед відновленням OffGrid автоматично збереже поточний стан.</p>{snapshots.length ? snapshots.map(item => <div className="mod-card" key={item.id}><div className="mod-icon"><Package size={18}/></div><div className="mod-info"><b>{item.name}</b><small>{new Date(Number(item.created)*1000).toLocaleString()} · {(item.size/1024/1024).toFixed(1)} MB</small></div><button className="ghost" onClick={() => void restoreSnapshot(item)} disabled={snapshotBusy}>Відновити</button><button className="icon remove-mod" onClick={() => void removeSnapshot(item)}><X size={17}/></button></div>) : <p className="mod-empty">Контрольних точок ще немає.</p>}<div className="local-mods-head" style={{marginTop:24}}><b>Тестові версії Minecraft Java</b></div><p className="lead">Snapshot, Pre-release та Release Candidate встановлюються як окремі Vanilla-збірки. Не використовуй їх зі світами, які важливі для тебе.</p>{testVersions.slice(0,60).map(version => <div className="mod-card" key={version}><div className="mod-icon"><Download size={18}/></div><div className="mod-info"><b>{version}</b><small>Офіційна тестова версія Mojang</small></div><button className="ghost" onClick={() => void installTestVersion(version)} disabled={snapshotBusy}>Створити збірку</button></div>)}</div> : view === "worlds" ? <div className="local-mods">
                 <div className="local-mods-head"><b>Світи цієї збірки ({worlds.length})</b><div className="row-actions"><button className="ghost" onClick={() => void importWorld()} disabled={worldBusy || isBusy}><Upload size={15}/> Імпортувати ZIP</button><button className="ghost" onClick={() => openFolder("saves")}><FolderOpen size={15}/> Папка світів</button></div></div>
                 <div className="local-mod-search"><Search size={17}/><input value={worldQuery} onChange={e => setWorldQuery(e.target.value)} placeholder="Пошук світів…" aria-label="Пошук світів"/></div>
                 {worldBusy ? <p className="mod-empty">Завантаження списку світів…</p> : filteredWorlds.length ? filteredWorlds.map(world => <div className="mod-card" key={world.name}><div className="mod-icon"><House size={19}/></div><div className="mod-info"><b>{world.name}</b><small>{(world.size_bytes / 1024 / 1024).toFixed(1)} MB · папка saves</small></div><button className="ghost" onClick={() => void exportWorld(world)} title="Експортувати світ"><Download size={16}/></button><button className="icon remove-mod" onClick={() => void deleteWorld(world)} title="Видалити світ"><X size={17}/></button></div>) : <p className="mod-empty">{worlds.length ? "За цим запитом світів не знайдено." : "У цій збірці ще немає світів."}</p>}

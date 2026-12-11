@@ -1,4 +1,11 @@
-## 1.6.20
+# Changelog
+
+## 1.6.21
+- Added per-build Snapshots: create, list, restore and delete checkpoints.
+- Checkpoints include mods, configs, resource packs and shader packs; worlds are excluded intentionally.
+- Restoring a checkpoint automatically creates a safety checkpoint first.
+- Added a catalog of official Minecraft Java test versions and installation into a separate Vanilla build.
+
 - Fixed opening external links in all Modrinth project and modpack descriptions through the system browser.
 - Added a shared, HTTP/HTTPS-only Tauri command for external link handling.
 

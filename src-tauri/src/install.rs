@@ -333,6 +333,12 @@ pub async fn list_release_versions() -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
+pub async fn list_test_versions() -> Result<Vec<String>, String> {
+    let client = http()?;
+    let manifest: Value = client.get(MANIFEST_URL).send().await.map_err(e2s)?.error_for_status().map_err(e2s)?.json().await.map_err(e2s)?;
+    Ok(manifest["versions"].as_array().map(|items| items.iter().filter(|v| matches!(v["type"].as_str(), Some("snapshot" | "old_beta" | "old_alpha" | "release_candidate" | "pre_release"))).filter_map(|v| v["id"].as_str().map(str::to_string)).take(100).collect()).unwrap_or_default())
+}
+
 pub async fn install_game(app: &AppHandle, item: &Instance) -> Result<(), String> {
     if !valid_component(&item.version) {
         return Err("Некоректна версія Minecraft".into());

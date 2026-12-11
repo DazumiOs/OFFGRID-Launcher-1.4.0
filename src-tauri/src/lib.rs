@@ -4,6 +4,7 @@ mod modrinth;
 mod modpack;
 mod pack;
 mod store;
+mod snapshots;
 
 use store::{e2s, Instance, Settings};
 use tauri::AppHandle;
@@ -216,6 +217,11 @@ fn apply_local_skin(app: AppHandle, id: String, nickname: String, png_data_url: 
 #[tauri::command]
 async fn list_game_versions() -> Result<Vec<String>, String> {
     install::list_release_versions().await
+}
+
+#[tauri::command]
+async fn list_test_game_versions() -> Result<Vec<String>, String> {
+    install::list_test_versions().await
 }
 
 #[tauri::command]
@@ -745,6 +751,11 @@ pub fn run() {
             save_game_options,
             get_game_options,
             list_game_versions,
+            snapshots::list_snapshots,
+            snapshots::create_snapshot,
+            snapshots::restore_snapshot,
+            snapshots::delete_snapshot,
+            list_test_game_versions,
             list_instances,
             create_instance,
             delete_instance,
