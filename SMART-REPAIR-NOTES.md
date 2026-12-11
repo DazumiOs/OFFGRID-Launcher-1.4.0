@@ -28,3 +28,11 @@ Base source: OffGrid Launcher 1.6.30 with the previously tested Smart Repair v2 
 ## Next step
 
 Validate against real Fabric, Forge and NeoForge crash reports, then build a loader-aware dependency/causality view before adding any repair actions.
+
+## 1.7.1 diagnostic refinement
+
+- Mixin failures can identify their Mixin class in the error message rather than a third-party Java stack frame. The analyzer now extracts `config:MixinClass from mod <id>` references and confirms the class entry and Mixin config exist in that mod's JAR.
+- Generic `OpenGL` capability text is no longer treated as a graphics failure.
+- Warning-only `ClassNotFoundException` lines are not promoted to a missing-class finding unless an error/fatal line or crash cause supports it.
+- Added Rust unit tests for Mixin-reference extraction and OpenGL capability false-positive suppression.
+- Build and test status: not executed here; run the existing GitHub Actions workflow before installing.

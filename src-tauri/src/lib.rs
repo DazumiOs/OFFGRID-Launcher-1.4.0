@@ -675,7 +675,52 @@ fn read_jar_metadata<R: std::io::Read + std::io::Seek>(
     (String::new(), String::new(), String::new())
 }
 
-fn inspect_mod_archives(mods_dir: &std::path::Path, stack_classes: &[(String, String)]) -> Vec<ModCandidate> {
+
+#[derive(Clone)]
+struct MixinReference {
+    config: String,
+    class_name: String,
+    mod_id: String,
+}
+
+// Mixin failures often name the Mixin class in an error message rather than
+// in a Java stack frame. Extract that explicit reference separately.
+fn mixin_references(text: &str) -> Vec<MixinReference> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("Mixin [") {
+        rest = &rest[start + "Mixin [".len()..];
+        let end = match rest.find(']') { Some(value) => value, None => break };
+        let body = &rest[..end];
+        rest = &rest[end + 1..];
+
+        let (config, detail) = match body.split_once(':') {
+            Some(value) => value,
+            None => continue,
+        };
+        let (class_name, mod_part) = match detail.split_once(" from mod ") {
+            Some(value) => value,
+            None => continue,
+        };
+        let class_name = class_name.trim();
+        let mod_id = mod_part.trim();
+        if config.ends_with(".json")
+            && !class_name.is_empty()
+            && !mod_id.is_empty()
+            && !found.iter().any(|item: &MixinReference|
+                item.config == config && item.class_name == class_name && item.mod_id == mod_id)
+        {
+            found.push(MixinReference {
+                config: config.to_string(),
+                class_name: class_name.to_string(),
+                mod_id: mod_id.to_string(),
+            });
+        }
+    }
+    found
+}
+
+fn inspect_mod_archives(mods_dir: &std::path::Path, stack_classes: &[(String, String)], mixin_refs: &[MixinReference]) -> Vec<ModCandidate> {
     use std::fs::File;
     let mut results = Vec::new();
     if !mods_dir.is_dir() { return results; }
@@ -689,22 +734,48 @@ fn inspect_mod_archives(mods_dir: &std::path::Path, stack_classes: &[(String, St
         let (mod_id, display_name, version) = read_jar_metadata(&mut archive);
         let archive_names: std::collections::HashSet<String> =
             archive.file_names().map(|name| name.replace('\\', "/")).collect();
+        let mut matched_class: Option<String> = None;
         for (class_path, class_name) in stack_classes {
             let class_is_present = archive_names.iter().any(|entry_name|
                 entry_name == class_path || entry_name.ends_with(&format!("/{}", class_path))
             );
             if class_is_present {
-                results.push(ModCandidate {
-                    filename: filename.clone(),
-                    mod_id: mod_id.clone(),
-                    display_name: if display_name.is_empty() { filename.clone() } else { display_name.clone() },
-                    version: version.clone(),
-                    matched_class: class_name.clone(),
-                    confidence: "Висока для належності класу".into(),
-                    reason: "Точний .class-файл зі стеку знайдено всередині цього JAR. Це встановлює власника класу, але не доводить, що саме мод є першопричиною збою.".into(),
-                });
+                matched_class = Some(class_name.clone());
                 break;
             }
+        }
+
+        // If the stack contains no third-party frame, use Mixin's own explicit
+        // "config:MixinClass from mod <id>" failure reference. Confirm that
+        // the owning JAR contains the named config and the referenced class.
+        if matched_class.is_none() {
+            for reference in mixin_refs.iter().filter(|reference|
+                reference.mod_id == mod_id || (mod_id.is_empty() && filename.to_lowercase().contains(&reference.mod_id.to_lowercase()))
+            ) {
+                let config_present = archive_names.contains(&reference.config);
+                if !config_present { continue; }
+                let suffix = format!("/{}.class", reference.class_name);
+                let direct = format!("{}.class", reference.class_name);
+                if let Some(class_entry) = archive_names.iter().find(|entry_name|
+                    *entry_name == &direct || entry_name.ends_with(&suffix)
+                ) {
+                    let class_name = class_entry.trim_end_matches(".class").replace('/', ".");
+                    matched_class = Some(class_name);
+                    break;
+                }
+            }
+        }
+
+        if let Some(class_name) = matched_class {
+            results.push(ModCandidate {
+                filename: filename.clone(),
+                mod_id: mod_id.clone(),
+                display_name: if display_name.is_empty() { filename.clone() } else { display_name.clone() },
+                version: version.clone(),
+                matched_class,
+                confidence: "Висока для належності класу".into(),
+                reason: "Клас підтверджено всередині JAR (за кадром стеку або явним посиланням Mixin). Це встановлює власника класу, але не доводить, що саме мод є першопричиною збою.".into(),
+            });
         }
     }
     results
@@ -725,7 +796,7 @@ fn analyze_repair_findings(log: &str, crash: &str, mod_candidates: &[ModCandidat
         (&["nosuchmethoderror", "noclassdeffounderror", "classnotfoundexception"], "high", "Відсутній клас або метод", "Java не знайшла клас або метод, який очікує код.", "Перевір залежності та сумісність модів. Не завантажуй окремі DLL/JAR з невідомих сайтів."),
         (&["duplicate mod", "duplicate mods", "found duplicate", "already registered"], "high", "Можливий дублікат мода", "Лог повідомляє про повторний мод або ідентифікатор.", "Перевір папку mods на дублікати різних версій одного мода. Перед видаленням створи контрольну точку."),
         (&["failed to load mod", "failed to load mods", "error loading mods", "mod loading has failed"], "high", "Помилка завантаження мода", "Завантажувач повідомляє, що один або кілька модів не завантажилися.", "Переглянь першу конкретну помилку вище в журналі та перевір названий мод. Загальне повідомлення саме по собі не визначає винуватця."),
-        (&["glfw error", "opengl", "pixel format", "failed to create window", "could not create gl context"], "medium", "Проблема графічного середовища", "Знайдено повідомлення про створення вікна або графічний контекст.", "Онови драйвер відеокарти з офіційного джерела, вимкни графічні моди/шейдери для перевірки та повтори запуск."),
+        (&["glfw error", "pixel format", "failed to create window", "could not create gl context"], "medium", "Проблема графічного середовища", "Знайдено повідомлення про створення вікна або графічний контекст.", "Онови драйвер відеокарти з офіційного джерела, вимкни графічні моди/шейдери для перевірки та повтори запуск."),
         (&["could not reserve enough space", "not enough space", "no space left on device"], "high", "Недостатньо системних ресурсів або місця", "Лог містить помилку резервування пам’яті чи вільного місця.", "Перевір вільне місце на диску та доступну оперативну пам’ять. Закрий зайві програми й повтори запуск."),
         (&["accessdeniedexception", "permission denied", "access is denied"], "medium", "Відмовлено в доступі до файлів", "Процес не зміг отримати доступ до одного з файлів або каталогів.", "Перевір права доступу до папки збірки та чи не блокує файл антивірус. Не запускай лаунчер від адміністратора без конкретної потреби."),
     ];
@@ -733,6 +804,24 @@ fn analyze_repair_findings(log: &str, crash: &str, mod_candidates: &[ModCandidat
     for (needles, severity, title, detail, recommendation) in rules {
         if let Some(needle) = needles.iter().find(|needle| lower.contains(**needle)) {
             let needle = *needle;
+            let matching_lines: Vec<&str> = combined.lines()
+                .filter(|line| line.to_lowercase().contains(needle))
+                .collect();
+            if needle == "classnotfoundexception"
+                && !matching_lines.iter().any(|line|
+                    line.contains("/ERROR]") || line.contains("/FATAL]")
+                )
+                && !crash.to_lowercase().contains("caused by: java.lang.classnotfoundexception")
+            {
+                continue;
+            }
+            if ["glfw error", "pixel format", "failed to create window", "could not create gl context"].contains(&needle)
+                && !matching_lines.iter().any(|line|
+                    line.contains("/ERROR]") || line.contains("/FATAL]")
+                )
+            {
+                continue;
+            }
             let evidence = combined.lines()
                 .find(|line| line.to_lowercase().contains(needle))
                 .unwrap_or("Збіг знайдено в тексті журналу.")
@@ -793,6 +882,23 @@ mod smart_repair_tests {
     }
 
     #[test]
+    fn extracts_explicit_mixin_class_and_owner_from_failure() {
+        let text = "[Render thread/ERROR]: Mixin apply failed [offgrid_mixintest.mixins.json:MinecraftClientMixin from mod offgrid_mixintest]";
+        let refs = mixin_references(text);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].config, "offgrid_mixintest.mixins.json");
+        assert_eq!(refs[0].class_name, "MinecraftClientMixin");
+        assert_eq!(refs[0].mod_id, "offgrid_mixintest");
+    }
+
+    #[test]
+    fn ignores_graphics_capability_info_as_a_graphics_failure() {
+        let log = "[main/INFO]: GL Caps: Using framebuffer using OpenGL 3.2";
+        let findings = analyze_repair_findings(log, "", &[]);
+        assert!(!findings.iter().any(|finding| finding.title == "Проблема графічного середовища"));
+    }
+
+    #[test]
     fn clean_log_does_not_invent_a_crash_cause() {
         let log = "[main/INFO]: Starting Minecraft\n[main/INFO]: Minecraft started successfully";
         let findings = analyze_repair_findings(log, "", &[]);
@@ -843,7 +949,8 @@ fn get_instance_diagnostics(app: AppHandle, id: String) -> Result<InstanceDiagno
     let combined_for_stack = format!("{}\n{}", latest_log, latest_crash);
     let frames = stack_frames(&combined_for_stack);
     let stack_classes = stack_class_paths(&frames);
-    let mod_candidates = inspect_mod_archives(&mods_dir, &stack_classes);
+    let mixin_refs = mixin_references(&combined_for_stack);
+    let mod_candidates = inspect_mod_archives(&mods_dir, &stack_classes, &mixin_refs);
     let findings = analyze_repair_findings(&latest_log, &latest_crash, &mod_candidates);
     let primary = findings.iter()
         .find(|finding| finding.severity == "critical")

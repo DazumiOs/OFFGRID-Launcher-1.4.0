@@ -399,3 +399,9 @@
 
 ## 1.5.5
 - Fixed mismatched JSX closing tags in the skin manager after removing the experimental LAN Skin Service panel.
+
+## 1.7.1 — Smart Repair diagnostic refinement
+
+- Resolve explicit Mixin error references to the owning class inside the matching mod JAR.
+- Reduce false positives from OpenGL capability info and warning-only missing classes.
+- Add Rust tests for the new parsing and filtering behavior.
