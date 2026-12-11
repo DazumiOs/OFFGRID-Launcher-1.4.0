@@ -13,6 +13,36 @@ use tauri::menu::{Menu, MenuItem};
 
 const FOLDERS: [&str; 6] = ["mods", "config", "resourcepacks", "shaderpacks", "saves", "root"];
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        || trimmed.contains('"') || trimmed.contains('\'')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("Дозволені лише зовнішні HTTP/HTTPS-посилання.".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| format!("Не вдалося відкрити посилання: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(trimmed).spawn()
+            .map_err(|e| format!("Не вдалося відкрити посилання: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(trimmed).spawn()
+            .map_err(|e| format!("Не вдалося відкрити посилання: {e}"))?;
+    }
+    Ok(())
+}
+
 
 #[derive(serde::Serialize)]
 struct JavaRuntimeInfo {
@@ -701,6 +731,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            open_external_url,
             get_java_runtimes,
             save_settings,
             save_window_preferences,

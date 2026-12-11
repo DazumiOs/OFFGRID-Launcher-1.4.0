@@ -1,3 +1,7 @@
+## 1.6.20
+- Fixed opening external links in all Modrinth project and modpack descriptions through the system browser.
+- Added a shared, HTTP/HTTPS-only Tauri command for external link handling.
+
 ## 1.6.19\n- Fixed Modrinth shader/resource-pack project icons in detail windows.\n- Improved mixed Markdown/HTML description rendering, including images and links.\n\n## 1.6.18
 - Додано детальні сторінки Modrinth для шейдерів і ресурспаків.
 - Додано перегляд опису, автора, статистики, галереї та доступних версій.

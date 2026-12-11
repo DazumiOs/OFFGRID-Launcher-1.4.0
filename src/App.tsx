@@ -55,7 +55,7 @@ function renderModpackInline(text: string, references: Record<string, string> = 
       if (parsed) parts.push(<img className="modpack-description-image" key={`img-${index}`} src={parsed[2]} alt={parsed[1]} loading="lazy" />);
     } else if (value.startsWith("[")) {
       const parsed = value.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
-      if (parsed) parts.push(<a key={`link-${index}`} href={parsed[2]} target="_blank" rel="noopener noreferrer">{parsed[1]}</a>);
+      if (parsed) parts.push(<a key={`link-${index}`} href={parsed[2]} onClick={(event) => { event.preventDefault(); void invoke("open_external_url", { url: parsed[2] }).catch((error) => console.error("Не вдалося відкрити посилання:", error)); }}>{parsed[1]}</a>);
     } else if (value.startsWith("**")) parts.push(<strong key={`bold-${index}`}>{value.slice(2,-2)}</strong>);
     else if (value.startsWith("~~")) parts.push(<del key={`del-${index}`}>{value.slice(2,-2)}</del>);
     else if (value.startsWith("`")) parts.push(<code key={`code-${index}`}>{value.slice(1,-1)}</code>);
