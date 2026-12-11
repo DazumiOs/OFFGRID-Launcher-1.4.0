@@ -553,6 +553,8 @@ struct RepairFinding {
     detail: String,
     evidence: String,
     recommendation: String,
+    confidence: String,
+    suspected_mods: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -561,19 +563,69 @@ struct InstanceDiagnostics {
     latest_crash_name: String,
     latest_crash: String,
     crash_count: usize,
+    summary: String,
     findings: Vec<RepairFinding>,
 }
 
-// Smart Repair v1: evidence-based diagnostics only. This function never changes game files.
-fn analyze_repair_findings(log: &str, crash: &str) -> Vec<RepairFinding> {
+fn is_platform_stack_frame(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let ignored = [
+        "java.", "javax.", "jdk.", "sun.", "com.sun.", "net.minecraft.",
+        "com.mojang.", "org.spongepowered.", "net.fabricmc.", "net.minecraftforge.",
+        "cpw.mods.", "org.apache.", "org.lwjgl.", "kotlin.", "java.base/",
+        "java.desktop/", "java.instrument/", "java.management/",
+    ];
+    ignored.iter().any(|prefix| lower.contains(prefix))
+}
+
+fn stack_frames(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("at ") || line.starts_with("\tat "))
+        .filter(|line| !is_platform_stack_frame(line))
+        .take(18)
+        .map(|line| line.chars().take(220).collect::<String>())
+        .collect()
+}
+
+fn possible_mod_matches(frames: &[String], mod_files: &[String]) -> Vec<String> {
+    let mut matches = Vec::new();
+    let generic = [
+        "fabric", "forge", "neoforge", "minecraft", "client", "common",
+        "server", "api", "core", "library", "mod", "loader", "universal",
+    ];
+    for filename in mod_files {
+        let lower_name = filename.to_lowercase();
+        let stem = lower_name.strip_suffix(".jar").unwrap_or(&lower_name);
+        let tokens: Vec<&str> = stem
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|token| token.len() >= 5 && !generic.contains(token))
+            .collect();
+        if tokens.is_empty() { continue; }
+        let matched = frames.iter().any(|frame| {
+            let lower_frame = frame.to_lowercase();
+            tokens.iter().any(|token| lower_frame.contains(token))
+        });
+        if matched && !matches.iter().any(|item| item == filename) {
+            matches.push(filename.clone());
+        }
+        if matches.len() >= 4 { break; }
+    }
+    matches
+}
+
+// Smart Repair v2: heuristic stack analysis only. It never changes game files.
+fn analyze_repair_findings(log: &str, crash: &str, mod_files: &[String]) -> Vec<RepairFinding> {
     let combined = format!("{}\n{}", log, crash);
     let lower = combined.to_lowercase();
+    let frames = stack_frames(&combined);
+    let mod_matches = possible_mod_matches(&frames, mod_files);
     let mut findings = Vec::new();
     let rules: [(&[&str], &str, &str, &str, &str); 10] = [
         (&["outofmemoryerror", "java heap space", "gc overhead limit exceeded"], "critical", "Недостатньо пам’яті Java", "У логах є ознака вичерпання Java heap.", "Зменшити навантаження або обережно збільшити виділену пам’ять у налаштуваннях. Не виділяй більше пам’яті, ніж реально доступно системі."),
         (&["unsupportedclassversionerror", "class file version"], "critical", "Несумісна версія Java", "Знайдено помилку формату/версії Java-класу.", "Перевір версію Java для цієї версії Minecraft і модлоадера. Не замінюй Java випадковою збіркою."),
         (&["modresolutionexception", "requires version", "depends on", "missing mandatory dependencies", "incompatible mod set"], "high", "Проблема залежностей або сумісності модів", "Лог містить повідомлення про невирішені залежності чи несумісний набір модів.", "Перевір названі в повідомленні моди, їхні версії, завантажувач і залежності. Вимикай або оновлюй моди по одному після створення контрольної точки."),
-        (&["org.spongepowered.asm.mixin", "mixin apply failed", "mixinapplyerror", "critical injection failure"], "high", "Помилка Mixin", "Знайдено помилку застосування Mixin — часто вона пов’язана з несумісністю модів або версій.", "Знайди перший мод у стеку помилки Mixin і перевір його сумісність із версією Minecraft, завантажувачем та іншими модами."),
+        (&["org.spongepowered.asm.mixin", "mixin apply failed", "mixinapplyerror", "critical injection failure"], "high", "Помилка Mixin", "Знайдено помилку застосування Mixin — часто вона пов’язана з несумісністю модів або версій.", "Перевір перші сторонні класи у стеку та сумісність відповідних модів із версією Minecraft і завантажувачем. Збіг назви JAR є лише кандидатом, а не доказом вини."),
         (&["nosuchmethoderror", "noclassdeffounderror", "classnotfoundexception"], "high", "Відсутній клас або метод", "Java не знайшла клас або метод, який очікує код.", "Перевір залежності та сумісність модів. Не завантажуй окремі DLL/JAR з невідомих сайтів."),
         (&["duplicate mod", "duplicate mods", "found duplicate", "already registered"], "high", "Можливий дублікат мода", "Лог повідомляє про повторний мод або ідентифікатор.", "Перевір папку mods на дублікати різних версій одного мода. Перед видаленням створи контрольну точку."),
         (&["failed to load mod", "failed to load mods", "error loading mods", "mod loading has failed"], "high", "Помилка завантаження мода", "Завантажувач повідомляє, що один або кілька модів не завантажилися.", "Переглянь першу конкретну помилку вище в журналі та перевір названий мод. Загальне повідомлення саме по собі не визначає винуватця."),
@@ -581,6 +633,7 @@ fn analyze_repair_findings(log: &str, crash: &str) -> Vec<RepairFinding> {
         (&["could not reserve enough space", "not enough space", "no space left on device"], "high", "Недостатньо системних ресурсів або місця", "Лог містить помилку резервування пам’яті чи вільного місця.", "Перевір вільне місце на диску та доступну оперативну пам’ять. Закрий зайві програми й повтори запуск."),
         (&["accessdeniedexception", "permission denied", "access is denied"], "medium", "Відмовлено в доступі до файлів", "Процес не зміг отримати доступ до одного з файлів або каталогів.", "Перевір права доступу до папки збірки та чи не блокує файл антивірус. Не запускай лаунчер від адміністратора без конкретної потреби."),
     ];
+
     for (needles, severity, title, detail, recommendation) in rules {
         if let Some(needle) = needles.iter().find(|needle| lower.contains(**needle)) {
             let needle = *needle;
@@ -588,12 +641,34 @@ fn analyze_repair_findings(log: &str, crash: &str) -> Vec<RepairFinding> {
                 .find(|line| line.to_lowercase().contains(needle))
                 .unwrap_or("Збіг знайдено в тексті журналу.")
                 .trim().chars().take(240).collect::<String>();
+            let is_mod_related = title.contains("Mixin")
+                || title.contains("клас або метод")
+                || title.contains("залежностей")
+                || title.contains("завантаження мода");
+            let confidence = if is_mod_related && !mod_matches.is_empty() {
+                "Середня"
+            } else if is_mod_related && !frames.is_empty() {
+                "Низька"
+            } else {
+                "Низька"
+            };
+            let suspects = if is_mod_related { mod_matches.clone() } else { Vec::new() };
+            let mut detail_text = detail.to_string();
+            if is_mod_related && !frames.is_empty() {
+                detail_text.push_str(" Стек містить сторонні кадри виклику; це допомагає звузити пошук, але не доводить причинність.");
+            }
             findings.push(RepairFinding {
-                severity: severity.to_string(), title: title.to_string(), detail: detail.to_string(),
-                evidence, recommendation: recommendation.to_string(),
+                severity: severity.to_string(),
+                title: title.to_string(),
+                detail: detail_text,
+                evidence,
+                recommendation: recommendation.to_string(),
+                confidence: confidence.to_string(),
+                suspected_mods: suspects,
             });
         }
     }
+
     if findings.is_empty() {
         findings.push(RepairFinding {
             severity: "info".into(),
@@ -601,9 +676,37 @@ fn analyze_repair_findings(log: &str, crash: &str) -> Vec<RepairFinding> {
             detail: "У доступному фрагменті логів не знайдено відомих сигнатур. Це не означає, що проблеми немає.".into(),
             evidence: "Перевірено останній лог і найновіший crash-report, якщо він існує.".into(),
             recommendation: "Якщо гра вилетіла, надішли повний crash-report або launcher.log. Для точнішого аналізу потрібен контекст помилки, а не лише код завершення.".into(),
+            confidence: "Низька".into(),
+            suspected_mods: Vec::new(),
         });
     }
     findings
+}
+
+
+#[cfg(test)]
+mod smart_repair_tests {
+    use super::*;
+
+    #[test]
+    fn mixin_stack_can_suggest_matching_local_jar() {
+        let log = "org.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: Mixin apply failed\n\
+                   \tat knot//com.cobblemon.mod.common.client.render.Model.render(Model.java:37)";
+        let mods = vec!["cobblemon-fabric-1.6.1.jar".to_string()];
+        let findings = analyze_repair_findings(log, "", &mods);
+        let mixin = findings.iter().find(|finding| finding.title == "Помилка Mixin").unwrap();
+        assert!(mixin.suspected_mods.iter().any(|name| name == "cobblemon-fabric-1.6.1.jar"));
+        assert_eq!(mixin.confidence, "Середня");
+    }
+
+    #[test]
+    fn ordinary_log_does_not_invent_a_crash_cause() {
+        let log = "[main/INFO]: Starting Minecraft\n[main/INFO]: Minecraft started successfully";
+        let findings = analyze_repair_findings(log, "", &[]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, "info");
+        assert!(findings[0].suspected_mods.is_empty());
+    }
 }
 
 #[tauri::command]
@@ -643,8 +746,28 @@ fn get_instance_diagnostics(app: AppHandle, id: String) -> Result<InstanceDiagno
         ("".to_string(), "Звітів про аварійне завершення не знайдено.".to_string())
     };
 
-    let findings = analyze_repair_findings(&latest_log, &latest_crash);
-    Ok(InstanceDiagnostics { latest_log, latest_crash_name, latest_crash, crash_count, findings })
+    let mods_dir = dir.join("mods");
+    let mod_files: Vec<String> = if mods_dir.is_dir() {
+        std::fs::read_dir(&mods_dir)
+            .map_err(e2s)?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| path.is_file() && path.extension().and_then(|x| x.to_str()) == Some("jar")
+                && !path.file_name().and_then(|x| x.to_str()).unwrap_or("").starts_with('.'))
+            .filter_map(|path| path.file_name().and_then(|x| x.to_str()).map(str::to_string))
+            .collect()
+    } else { Vec::new() };
+
+    let findings = analyze_repair_findings(&latest_log, &latest_crash, &mod_files);
+    let primary = findings.iter()
+        .find(|finding| finding.severity == "critical")
+        .or_else(|| findings.iter().find(|finding| finding.severity == "high"))
+        .or_else(|| findings.first());
+    let summary = match primary {
+        Some(finding) if finding.severity != "info" =>
+            format!("Основна виявлена ознака: {}. Це евристична оцінка, а не підтверджена причина.", finding.title),
+        _ => "Переконливу типову причину не визначено.".to_string(),
+    };
+    Ok(InstanceDiagnostics { latest_log, latest_crash_name, latest_crash, crash_count, summary, findings })
 }
 
 #[tauri::command]

@@ -12,8 +12,8 @@ import { SkinViewer } from "skinview3d";
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
 type Settings = { nickname: string; memory: number; window_width: number; window_height: number; fullscreen: boolean; minimize_to_tray: boolean; ask_before_skin_mod: boolean; auto_install_skin_mod: boolean };
 type JavaRuntime = { major: number; path: string; version: string; working: boolean };
-type RepairFinding = { severity: "critical" | "high" | "medium" | "info"; title: string; detail: string; evidence: string; recommendation: string };
-type InstanceDiagnostics = { latest_log: string; latest_crash_name: string; latest_crash: string; crash_count: number; findings: RepairFinding[] };
+type RepairFinding = { severity: "critical" | "high" | "medium" | "info"; title: string; detail: string; evidence: string; recommendation: string; confidence: string; suspected_mods: string[] };
+type InstanceDiagnostics = { latest_log: string; latest_crash_name: string; latest_crash: string; crash_count: number; summary: string; findings: RepairFinding[] };
 type ModHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; installed: boolean };
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type WorldInfo = { name: string; size_bytes: number };
@@ -2042,11 +2042,14 @@ export default function App() {
                   <>
                     <p className="lead">Знайдено звітів про аварійне завершення: <b>{diagnostics.crash_count}</b></p>
                     <section className="smart-repair-panel">
-                      <div className="smart-repair-heading"><Activity size={17}/><b>Smart Repair · Попередній аналіз</b><span>без автоматичних змін</span></div>
+                      <div className="smart-repair-heading"><Activity size={17}/><b>Smart Repair · Інтелектуальна діагностика</b><span>без автоматичних змін</span></div>
+                      <p className="repair-summary"><b>Підсумок:</b> {diagnostics.summary}</p>
                       {diagnostics.findings.map((finding, index) => <article className={`repair-finding severity-${finding.severity}`} key={`${finding.title}-${index}`}>
                         <div className="repair-finding-title"><b>{finding.title}</b><small>{finding.severity === "critical" ? "Критично" : finding.severity === "high" ? "Високий пріоритет" : finding.severity === "medium" ? "Середній пріоритет" : "Інформація"}</small></div>
                         <p>{finding.detail}</p>
                         <small className="repair-evidence">Ознака: {finding.evidence}</small>
+                        {finding.suspected_mods.length > 0 && <div className="repair-candidates"><b>Можливі моди за збігом назви JAR зі стеком:</b><ul>{finding.suspected_mods.map(name => <li key={name}>{name}</li>)}</ul><small>Це кандидати для ручної перевірки, не встановлена вина.</small></div>}
+                        <small className="repair-confidence">Рівень впевненості евристики: {finding.confidence}</small>
                         <p className="repair-recommendation"><b>Що перевірити:</b> {finding.recommendation}</p>
                       </article>)}
                       <p className="repair-disclaimer">Це пошук відомих ознак у логах, а не гарантований діагноз. Файли збірки не змінюються.</p>

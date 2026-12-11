@@ -972,3 +972,26 @@ body, #root, .app { min-width:1160px; min-height:780px; }
 .repair-evidence { display: block; margin-top: 7px; color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
 .repair-finding .repair-recommendation { color: var(--text); }
 .repair-disclaimer { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
+
+
+/* Smart Repair v2 */
+.repair-summary {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(91, 205, 145, .24);
+  border-radius: 9px;
+  background: rgba(91, 205, 145, .055);
+  color: var(--text, #e8edf4);
+  line-height: 1.45;
+}
+.repair-candidates {
+  margin-top: 9px;
+  padding: 9px 10px;
+  border: 1px solid rgba(239, 184, 75, .25);
+  border-radius: 8px;
+  background: rgba(239, 184, 75, .045);
+  font-size: 12px;
+}
+.repair-candidates ul { margin: 6px 0; padding-left: 18px; }
+.repair-candidates small, .repair-confidence { color: var(--muted, #9aa6b5); font-size: 11px; }
+.repair-confidence { display: block; margin-top: 8px; }
