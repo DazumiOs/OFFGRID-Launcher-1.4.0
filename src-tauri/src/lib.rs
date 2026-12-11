@@ -761,6 +761,7 @@ pub fn run() {
             zerotier::leave_zerotier_network,
             zerotier::start_zerotier_service,
             zerotier::open_zerotier_app,
+            zerotier::open_zerotier_services,
             zerotier::set_zerotier_autostart,
             zerotier::test_zerotier_peer,
             list_test_game_versions,

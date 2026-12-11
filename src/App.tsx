@@ -250,6 +250,7 @@ export default function App() {
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [zeroTierStatus, setZeroTierStatus] = useState<ZeroTierStatus | null>(null);
+  const zeroTierRefreshInFlight = useRef(false);
   const [zeroTierNetworkId, setZeroTierNetworkId] = useState("");
   const [zeroTierBusy, setZeroTierBusy] = useState(false);
   const [zeroTierPeerAddress, setZeroTierPeerAddress] = useState("");
@@ -1272,16 +1273,52 @@ export default function App() {
   }, [view, active?.id, modSort, shaderSort]);
 
   const loadWorlds = async () => { if (!active) return; setWorldBusy(true); try { setWorlds(await invoke<WorldInfo[]>("list_instance_worlds", { id: active.id })); } catch (e) { setNotice(String(e)); } finally { setWorldBusy(false); } };
-  const refreshZeroTier = async () => { setZeroTierBusy(true); try { setZeroTierStatus(await invoke<ZeroTierStatus>("get_zerotier_status")); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
+  const refreshZeroTier = async (showBusy = true) => {
+    if (zeroTierRefreshInFlight.current) return;
+    zeroTierRefreshInFlight.current = true;
+    if (showBusy) setZeroTierBusy(true);
+    try { setZeroTierStatus(await invoke<ZeroTierStatus>("get_zerotier_status")); }
+    catch (e) { if (showBusy) setNotice(String(e)); }
+    finally { zeroTierRefreshInFlight.current = false; if (showBusy) setZeroTierBusy(false); }
+  };
   const copyZeroTier = async (value: string, label = "Скопійовано") => { try { await navigator.clipboard.writeText(value); setNotice(`${label}: ${value}`); } catch { setNotice("Не вдалося скопіювати. Перевір дозвіл буфера обміну Windows."); } };
   const pasteZeroTier = async () => { try { const value = await navigator.clipboard.readText(); setZeroTierNetworkId(value.replace(/[^a-fA-F0-9]/g, "").slice(0, 16)); } catch { setNotice("Не вдалося прочитати буфер обміну. Встав Network ID вручну."); } };
-  const startZeroTier = async () => { setZeroTierBusy(true); try { setNotice(await invoke<string>("start_zerotier_service")); window.setTimeout(() => void refreshZeroTier(), 3500); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
-  const joinZeroTier = async () => { setZeroTierBusy(true); try { setNotice(await invoke<string>("join_zerotier_network", { networkId: zeroTierNetworkId.trim() })); const next = [zeroTierNetworkId.trim(), ...zeroTierHistory.filter(x => x !== zeroTierNetworkId.trim())].slice(0,10); setZeroTierHistory(next); localStorage.setItem("offgrid.zerotier.history", JSON.stringify(next)); setZeroTierNetworkId(""); await refreshZeroTier(); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
+  const startZeroTier = async () => {
+    setZeroTierBusy(true);
+    try { setNotice(await invoke<string>("start_zerotier_service")); }
+    catch (e) { setNotice(`Автоматичний запуск не вдався: ${String(e)}. Можеш запустити ZeroTier вручну через «Служби Windows».`); }
+    finally { setZeroTierBusy(false); }
+    window.setTimeout(() => void refreshZeroTier(false), 1800);
+    window.setTimeout(() => void refreshZeroTier(false), 4500);
+  };
+  const joinZeroTier = async () => {
+    setZeroTierBusy(true);
+    try {
+      const id = zeroTierNetworkId.trim();
+      setNotice(await invoke<string>("join_zerotier_network", { networkId: id }));
+      const next = [id, ...zeroTierHistory.filter(x => x !== id)].slice(0,10);
+      setZeroTierHistory(next); localStorage.setItem("offgrid.zerotier.history", JSON.stringify(next)); setZeroTierNetworkId("");
+    } catch (e) { setNotice(String(e)); }
+    finally { setZeroTierBusy(false); }
+    // ZeroTier може кілька секунд отримувати конфігурацію від мережі.
+    window.setTimeout(() => void refreshZeroTier(false), 1200);
+    window.setTimeout(() => void refreshZeroTier(false), 3500);
+    window.setTimeout(() => void refreshZeroTier(false), 7000);
+  };
   const leaveZeroTier = async (id: string) => { const ok = await ask(`Від'єднати цей комп'ютер від мережі ${id}?`, { title: "ZeroTier", kind: "warning", okLabel: "Від'єднати", cancelLabel: "Скасувати" }); if (!ok) return; setZeroTierBusy(true); try { setNotice(await invoke<string>("leave_zerotier_network", { networkId: id })); await refreshZeroTier(); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
   const testZeroTierPeer = async () => { const port = Number(zeroTierPeerPort); if (!Number.isInteger(port) || port < 1 || port > 65535) { setNotice("Вкажи порт від 1 до 65535."); return; } setZeroTierBusy(true); try { setNotice(await invoke<string>("test_zerotier_peer", { address: zeroTierPeerAddress.trim(), port })); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
   const setZeroTierAutostart = async (enabled: boolean) => { try { setNotice(await invoke<string>("set_zerotier_autostart", { enabled })); window.setTimeout(() => void refreshZeroTier(), 2500); } catch (e) { setNotice(String(e)); } };
 
-  useEffect(() => { if (view !== "multiplayer") return; const timer = window.setInterval(() => { void invoke<ZeroTierStatus>("get_zerotier_status").then(setZeroTierStatus).catch(() => undefined); }, 12000); return () => window.clearInterval(timer); }, [view]);
+  useEffect(() => {
+    if (view !== "multiplayer") return;
+    void refreshZeroTier(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshZeroTier(false);
+    }, 20000);
+    const onFocus = () => { if (document.visibilityState === "visible") void refreshZeroTier(false); };
+    window.addEventListener("focus", onFocus);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", onFocus); };
+  }, [view]);
   const loadSnapshots = async () => { if (!active) return; try { setSnapshots(await invoke<SnapshotInfo[]>("list_snapshots", { id: active.id })); } catch (e) { setNotice(String(e)); } };
   const createSnapshot = async () => { if (!active) return; const name = window.prompt("Назва контрольної точки", `Перед змінами · ${new Date().toLocaleString()}`); if (name === null) return; setSnapshotBusy(true); try { await invoke("create_snapshot", { id: active.id, name }); await loadSnapshots(); setNotice("Контрольну точку створено. Світи не включалися."); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
   const restoreSnapshot = async (item: SnapshotInfo) => { if (!active) return; const ok = await ask(`Відновити «${item.name}»? Поточний стан буде автоматично збережено перед відновленням. Світи не змінюватимуться.`, { title: "Відновлення контрольної точки", kind: "warning", okLabel: "Відновити", cancelLabel: "Скасувати" }); if (!ok) return; setSnapshotBusy(true); try { setNotice(await invoke<string>("restore_snapshot", { id: active.id, snapshotId: item.id })); await loadSnapshots(); await loadLocalMods(); await loadLocalShaders(); await loadLocalResourcepacks(); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
@@ -1468,7 +1505,7 @@ export default function App() {
                 <span className={`zerotier-pill ${zeroTierStatus?.service_running ? "online" : "offline"}`}>{zeroTierStatus?.service_running ? "Активний" : "Неактивний"}</span>
               </div>
               {!zeroTierStatus?.installed && <div className="zerotier-panel"><h3>Встановлення ZeroTier</h3><p className="lead">Для роботи потрібен офіційний клієнт ZeroTier One. Після встановлення повернися сюди та натисни «Перевірити».</p><button className="primary" onClick={() => void invoke("open_external_url", { url: "https://www.zerotier.com/download/" })}><Download size={15}/> Завантажити ZeroTier <ExternalLink size={14}/></button></div>}
-              {zeroTierStatus?.installed && !zeroTierStatus.service_running && <div className="zerotier-panel"><h3>Запуск ZeroTier</h3><p className="lead">OffGrid запустить системну службу ZeroTier. Windows може показати запит контролю облікових записів (UAC) — підтверди його.</p><button className="primary" onClick={() => void startZeroTier()} disabled={zeroTierBusy}><Play size={15}/> Запустити ZeroTier</button></div>}
+              {zeroTierStatus?.installed && !zeroTierStatus.service_running && <div className="zerotier-panel"><h3>Запуск ZeroTier</h3><p className="lead">OffGrid спробує запустити системну службу. Windows може показати запит UAC. Якщо автоматичний запуск не вдасться, можна запустити службу вручну.</p><div className="zerotier-join-row"><button className="primary" onClick={() => void startZeroTier()} disabled={zeroTierBusy}><Play size={15}/> Запустити ZeroTier</button><button className="ghost" onClick={() => void invoke("open_zerotier_services").catch(e => setNotice(String(e)))}><ExternalLink size={14}/> Служби Windows</button></div><small>Для ручного запуску знайди «ZeroTierOneService», відкрий властивості та натисни «Запустити».</small></div>}
               {zeroTierStatus?.installed && <div className="zerotier-panel"><div className="local-mods-head"><h3>Підключення до мережі</h3><button className="ghost" onClick={() => void invoke("open_zerotier_app").catch(e => setNotice(String(e)))}><ExternalLink size={14}/> Відкрити ZeroTier</button></div><p className="lead">Встав 16-значний Network ID, який створив ти або твій друг на сайті ZeroTier Central.</p><div className="zerotier-join-row"><input value={zeroTierNetworkId} onChange={e => setZeroTierNetworkId(e.target.value.replace(/[^a-fA-F0-9]/g, "").slice(0,16))} placeholder="Наприклад: a1b2c3d4e5f67890" maxLength={16}/><button className="ghost" title="Вставити з буфера обміну" onClick={() => void pasteZeroTier()}><ClipboardPaste size={15}/> Вставити</button><button className="primary" onClick={() => void joinZeroTier()} disabled={zeroTierBusy || !zeroTierStatus.service_running || zeroTierNetworkId.length !== 16}>Підключитися</button></div><small style={{color:"var(--muted)"}}>Підключення можливе після запуску служби ZeroTier.</small></div>}
               {zeroTierStatus?.networks && zeroTierStatus.networks.length > 0 && <div className="zerotier-panel"><h3>Мої мережі</h3>{zeroTierStatus.networks.map(network => <div className="zerotier-network" key={network.id}><div className="zerotier-network-main"><b>{network.name || "ZeroTier Network"}</b><small>{network.id} · {network.status === "OK" ? "Підключено" : network.status === "ACCESS_DENIED" ? "Очікує авторизації" : network.status === "REQUESTING_CONFIGURATION" ? "Отримує конфігурацію" : network.status} <button className="zt-inline-copy" title="Копіювати Network ID" onClick={() => void copyZeroTier(network.id, "Network ID скопійовано")}><Copy size={13}/></button></small>{network.assigned_addresses.map(address => <small key={address}>IP цього ПК: <b>{address.split("/")[0]}</b> <button className="zt-inline-copy" title="Копіювати IP" onClick={() => void copyZeroTier(address.split("/")[0], "IP скопійовано")}><Copy size={13}/></button> <button className="zt-inline-copy" title="Копіювати IP:порт для Minecraft" onClick={() => void copyZeroTier(`${address.split("/")[0]}:${zeroTierPeerPort || "25565"}`, "Адресу Minecraft скопійовано")}><ClipboardPaste size={13}/></button></small>)}</div><button className="ghost" onClick={() => void leaveZeroTier(network.id)} disabled={zeroTierBusy}>Від'єднати</button></div>)}</div>}
               {zeroTierHistory.length > 0 && <div className="zerotier-panel"><h3>Нещодавні Network ID</h3>{zeroTierHistory.map(id => <div className="zt-history-row" key={id}><code>{id}</code><button className="ghost" onClick={() => setZeroTierNetworkId(id)}>Використати</button><button className="ghost" onClick={() => void copyZeroTier(id, "Network ID скопійовано")}><Copy size={14}/></button></div>)}</div>}
