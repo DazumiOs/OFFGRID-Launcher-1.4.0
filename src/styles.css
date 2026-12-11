@@ -944,3 +944,13 @@ body, #root, .app { min-width:1160px; min-height:780px; }
 .zerotier-guide p,.zerotier-troubleshoot li { margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
 .zerotier-troubleshoot ul { margin:0; padding-left:19px; display:grid; gap:7px; }
 @media (max-width:700px) { .zerotier-join-row { flex-direction:column; } .zerotier-status-card { align-items:flex-start; flex-wrap:wrap; } .zerotier-pill { margin-left:62px; } }
+
+/* ZeroTier 1.6.23 convenience controls */
+.zt-inline-copy { display:inline-flex; align-items:center; justify-content:center; padding:2px 5px; margin-left:4px; border:1px solid var(--border); border-radius:5px; background:var(--soft); color:var(--muted); cursor:pointer; vertical-align:middle; }
+.zt-inline-copy:hover { color:var(--accent); border-color:var(--accent); }
+.zt-history-row,.zt-peer-row { display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid var(--border); }
+.zt-history-row code { flex:1; color:var(--text); }
+.zt-peer-row > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.zt-peer-row b,.zt-peer-row small { overflow-wrap:anywhere; }
+.zt-peer-row small { color:var(--muted); font-size:12px; }
+.zt-port-input { max-width:110px; }

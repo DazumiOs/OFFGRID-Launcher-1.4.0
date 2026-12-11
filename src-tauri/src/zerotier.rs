@@ -1,6 +1,8 @@
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
 
 #[derive(Serialize, Clone)]
 pub struct ZeroTierNetwork {
@@ -8,6 +10,15 @@ pub struct ZeroTierNetwork {
     pub name: String,
     pub status: String,
     pub assigned_addresses: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ZeroTierPeer {
+    pub id: String,
+    pub role: String,
+    pub latency: String,
+    pub version: String,
+    pub path: String,
 }
 
 #[derive(Serialize)]
@@ -19,6 +30,8 @@ pub struct ZeroTierStatus {
     pub node_id: String,
     pub version: String,
     pub networks: Vec<ZeroTierNetwork>,
+    pub peers: Vec<ZeroTierPeer>,
+    pub autostart_enabled: bool,
     pub message: String,
 }
 
@@ -76,6 +89,20 @@ fn parse_networks(text: &str) -> Vec<ZeroTierNetwork> {
     }).collect()
 }
 
+#[cfg(target_os = "windows")]
+fn autostart_enabled() -> bool {
+    Command::new("sc.exe").args(["qc", "ZeroTierOneService"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("AUTO_START")).unwrap_or(false)
+}
+
+#[cfg(target_os = "windows")]
+fn parse_peers(text: &str) -> Vec<ZeroTierPeer> {
+    text.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 6 || fields[0] != "200" || fields[1] != "listpeers" { return None; }
+        Some(ZeroTierPeer { id: fields[2].to_string(), role: fields[3].to_string(), latency: fields[4].to_string(), version: fields[5].to_string(), path: fields.get(6).copied().unwrap_or("-").to_string() })
+    }).collect()
+}
+
 #[tauri::command]
 pub fn get_zerotier_status() -> ZeroTierStatus {
     #[cfg(target_os = "windows")]
@@ -84,7 +111,7 @@ pub fn get_zerotier_status() -> ZeroTierStatus {
         let running = service_running();
         let mut status = ZeroTierStatus {
             supported: true, installed, service_running: running, cli_available: installed && running,
-            node_id: String::new(), version: String::new(), networks: Vec::new(),
+            node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: installed && autostart_enabled(),
             message: if !installed { "ZeroTier One не знайдено на цьому комп'ютері.".into() }
                 else if !running { "ZeroTier встановлено, але системна служба не запущена.".into() }
                 else { "ZeroTier працює.".into() },
@@ -98,11 +125,14 @@ pub fn get_zerotier_status() -> ZeroTierStatus {
             if let Ok(output) = run_cli(&["listnetworks"]) {
                 status.networks = parse_networks(&String::from_utf8_lossy(&output.stdout));
             }
+            if let Ok(output) = run_cli(&["listpeers"]) {
+                status.peers = parse_peers(&String::from_utf8_lossy(&output.stdout));
+            }
         }
         status
     }
     #[cfg(not(target_os = "windows"))]
-    { ZeroTierStatus { supported: false, installed: false, service_running: false, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), message: "Інтеграція ZeroTier наразі доступна лише у Windows-версії OffGrid.".into() } }
+    { ZeroTierStatus { supported: false, installed: false, service_running: false, cli_available: false, node_id: String::new(), version: String::new(), networks: Vec::new(), peers: Vec::new(), autostart_enabled: false, message: "Інтеграція ZeroTier наразі доступна лише у Windows-версії OffGrid.".into() } }
 }
 
 #[tauri::command]
@@ -160,4 +190,29 @@ pub fn open_zerotier_app() -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     { Err("Інтеграція доступна лише у Windows.".into()) }
+}
+
+
+#[tauri::command]
+pub fn set_zerotier_autostart(enabled: bool) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        if cli_path().is_none() { return Err("ZeroTier One не встановлено.".into()); }
+        let start_type = if enabled { "auto" } else { "demand" };
+        let script = format!("Start-Process -FilePath 'sc.exe' -ArgumentList @('config','ZeroTierOneService','start=','{}') -Verb RunAs -Wait", start_type);
+        Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]).spawn().map_err(|e| format!("Не вдалося запросити зміну автозапуску: {e}"))?;
+        Ok(if enabled { "Запит на ввімкнення автозапуску надіслано. Підтверди UAC Windows.".into() } else { "Запит на вимкнення автозапуску надіслано. Підтверди UAC Windows.".into() })
+    }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = enabled; Err("Інтеграція доступна лише у Windows.".into()) }
+}
+
+#[tauri::command]
+pub fn test_zerotier_peer(address: String, port: u16) -> Result<String, String> {
+    let host = address.trim().split('/').next().unwrap_or("");
+    let socket: SocketAddr = format!("{}:{}", host, port).parse().map_err(|_| "Вкажи коректну IPv4/IPv6 адресу та порт.".to_string())?;
+    match TcpStream::connect_timeout(&socket, Duration::from_secs(3)) {
+        Ok(_) => Ok(format!("TCP-з'єднання з {} успішне.", socket)),
+        Err(error) => Err(format!("Не вдалося встановити TCP-з'єднання з {}: {}. Перевір IP, порт, Firewall та чи відкритий LAN-світ.", socket, error)),
+    }
 }
