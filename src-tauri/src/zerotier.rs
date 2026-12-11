@@ -85,11 +85,42 @@ fn local_node_id() -> String {
 fn local_node_id() -> String { String::new() }
 
 #[cfg(target_os = "windows")]
+fn is_managed_address(value: &str) -> bool {
+    let candidate = value.trim().trim_end_matches(',').trim();
+    let address = candidate.split('/').next().unwrap_or("");
+    address.parse::<std::net::IpAddr>().is_ok()
+}
+
+#[cfg(target_os = "windows")]
 fn parse_networks(text: &str) -> Vec<ZeroTierNetwork> {
+    // `zerotier-cli listnetworks` is a column-oriented text response. Do not
+    // assume managed addresses always occupy exactly column 8: CLI versions
+    // and network names can shift the trailing columns.
     text.lines().filter_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 6 || fields[2].len() != 16 || !fields[2].chars().all(|c| c.is_ascii_hexdigit()) { return None; }
-        Some(ZeroTierNetwork { id: fields[2].to_string(), name: fields.get(3).copied().unwrap_or("Без назви").to_string(), status: fields.get(5).copied().unwrap_or("unknown").to_string(), assigned_addresses: fields.get(8).map(|v| v.split(',').map(str::to_string).collect()).unwrap_or_default() })
+        if fields.len() < 6 || fields.get(0).copied() != Some("200")
+            || fields.get(1).copied() != Some("listnetworks")
+            || fields[2].len() != 16
+            || !fields[2].chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+
+        let mut assigned_addresses: Vec<String> = fields.iter()
+            .skip(6)
+            .flat_map(|field| field.split(','))
+            .map(|value| value.trim().trim_end_matches(','))
+            .filter(|value| is_managed_address(value))
+            .map(str::to_string)
+            .collect();
+        assigned_addresses.sort();
+        assigned_addresses.dedup();
+
+        Some(ZeroTierNetwork {
+            id: fields[2].to_string(),
+            name: fields.get(3).copied().filter(|v| *v != "-").unwrap_or("Без назви").to_string(),
+            status: fields.get(5).copied().unwrap_or("unknown").to_string(),
+            assigned_addresses,
+        })
     }).collect()
 }
 #[cfg(target_os = "windows")]

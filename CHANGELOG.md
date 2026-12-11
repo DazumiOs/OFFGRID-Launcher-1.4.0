@@ -1,3 +1,10 @@
+# OffGrid Launcher 1.6.27 — ZeroTier Address Parsing Fix
+
+- Hardened `zerotier-cli listnetworks` parsing: managed IPv4/IPv6 addresses are detected across trailing columns instead of assuming a fixed column.
+- Added an explicit empty-state message when a connected network has not yet assigned a managed IP.
+- Added one-click copying of visible peer Node IDs.
+- Clarified that a peer `path` is a transport endpoint, not the peer's ZeroTier-managed IP; CLI-visible peers are not a complete member directory.
+
 # OffGrid Launcher 1.6.26
 
 - Added local ZeroTier device identity display (Windows computer name and Node ID).
