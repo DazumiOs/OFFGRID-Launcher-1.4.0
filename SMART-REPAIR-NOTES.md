@@ -36,3 +36,10 @@ Validate against real Fabric, Forge and NeoForge crash reports, then build a loa
 - Warning-only `ClassNotFoundException` lines are not promoted to a missing-class finding unless an error/fatal line or crash cause supports it.
 - Added Rust unit tests for Mixin-reference extraction and OpenGL capability false-positive suppression.
 - Build and test status: not executed here; run the existing GitHub Actions workflow before installing.
+
+## 1.7.2 Mixin parser correction
+
+- Corrected Mixin failure parsing to accept the actual Fabric/Sponge log syntax `config.json:MixinClass from mod <id>` both inside a bracketed Mixin reference and in `Mixin apply for mod ... failed ...` lines.
+- Added a regression test using the exact format from the user's Minecraft 1.21.1/Fabric 0.20.1 log.
+- Existing WARN-only ClassNotFoundException filtering remains in place; the Adorn optional-target warning must not be promoted as the crash cause.
+- Build and test status: not executed here. Run GitHub Actions before installing.

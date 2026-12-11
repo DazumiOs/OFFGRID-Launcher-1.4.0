@@ -405,3 +405,8 @@
 - Resolve explicit Mixin error references to the owning class inside the matching mod JAR.
 - Reduce false positives from OpenGL capability info and warning-only missing classes.
 - Add Rust tests for the new parsing and filtering behavior.
+
+## 1.7.2 — Fabric Mixin parser correction
+
+- Parse real Fabric/Sponge `config.json:MixinClass from mod <id>` failure references.
+- Add regression test based on the actual reported log line.

@@ -687,34 +687,45 @@ struct MixinReference {
 // in a Java stack frame. Extract that explicit reference separately.
 fn mixin_references(text: &str) -> Vec<MixinReference> {
     let mut found = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("Mixin [") {
-        rest = &rest[start + "Mixin [".len()..];
-        let end = match rest.find(']') { Some(value) => value, None => break };
-        let body = &rest[..end];
-        rest = &rest[end + 1..];
 
-        let (config, detail) = match body.split_once(':') {
-            Some(value) => value,
-            None => continue,
-        };
-        let (class_name, mod_part) = match detail.split_once(" from mod ") {
-            Some(value) => value,
-            None => continue,
-        };
-        let class_name = class_name.trim();
-        let mod_id = mod_part.trim();
-        if config.ends_with(".json")
-            && !class_name.is_empty()
-            && !mod_id.is_empty()
-            && !found.iter().any(|item: &MixinReference|
-                item.config == config && item.class_name == class_name && item.mod_id == mod_id)
-        {
-            found.push(MixinReference {
-                config: config.to_string(),
-                class_name: class_name.to_string(),
-                mod_id: mod_id.to_string(),
-            });
+    // Fabric/Sponge commonly emits either:
+    // Mixin [config.json:MixinClass from mod mod_id]
+    // or: Mixin apply for mod mod_id failed config.json:MixinClass from mod mod_id -> target
+    for line in text.lines() {
+        let mut search_from = 0usize;
+        while let Some(relative) = line[search_from..].find(".json:") {
+            let json_end = search_from + relative + ".json".len();
+            let config_start = line[..json_end].rfind(|ch: char| {
+                ch.is_whitespace() || ch == '[' || ch == '('
+            }).map(|index| index + 1).unwrap_or(0);
+            let config = line[config_start..json_end].trim_matches(|ch: char| ch == '"' || ch == '\'');
+            let after = &line[json_end + 1..];
+            let (class_name, mod_tail) = match after.split_once(" from mod ") {
+                Some(value) => value,
+                None => {
+                    search_from = json_end + 1;
+                    if search_from >= line.len() { break; }
+                    continue;
+                }
+            };
+            let class_name = class_name.trim().trim_end_matches(']');
+            let mod_id = mod_tail
+                .split(|ch: char| ch.is_whitespace() || ch == ']' || ch == ',' )
+                .next().unwrap_or("").trim();
+            if config.ends_with(".json")
+                && !class_name.is_empty()
+                && !mod_id.is_empty()
+                && !found.iter().any(|item: &MixinReference|
+                    item.config == config && item.class_name == class_name && item.mod_id == mod_id)
+            {
+                found.push(MixinReference {
+                    config: config.to_string(),
+                    class_name: class_name.to_string(),
+                    mod_id: mod_id.to_string(),
+                });
+            }
+            search_from = json_end + 1;
+            if search_from >= line.len() { break; }
         }
     }
     found
@@ -896,6 +907,16 @@ mod smart_repair_tests {
         let log = "[main/INFO]: GL Caps: Using framebuffer using OpenGL 3.2";
         let findings = analyze_repair_findings(log, "", &[]);
         assert!(!findings.iter().any(|finding| finding.title == "Проблема графічного середовища"));
+    }
+
+    #[test]
+    fn extracts_fabric_mixin_apply_failure_line() {
+        let text = "[Render thread/ERROR]: Mixin apply for mod offgrid_mixintest failed offgrid_mixintest.mixins.json:MinecraftClientMixin from mod offgrid_mixintest -> net.minecraft.class_310: InvalidInjectionException";
+        let refs = mixin_references(text);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].config, "offgrid_mixintest.mixins.json");
+        assert_eq!(refs[0].class_name, "MinecraftClientMixin");
+        assert_eq!(refs[0].mod_id, "offgrid_mixintest");
     }
 
     #[test]
