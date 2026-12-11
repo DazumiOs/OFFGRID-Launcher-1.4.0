@@ -921,3 +921,26 @@ body, #root, .app { min-width:1160px; min-height:780px; }
 .asset-detail-modal .modpack-markdown img { max-width:100%; height:auto; max-height:420px; object-fit:contain; border-radius:8px; display:block; margin:12px auto; }
 .asset-detail-modal .modpack-markdown a { color:var(--accent); text-decoration:underline; }
 .asset-detail-modal .modpack-markdown iframe { display:none; }
+
+/* ZeroTier multiplayer integration */
+.zerotier-page { gap: 14px; }
+.zerotier-page .skin-manager-head h1 { display:flex; align-items:center; gap:10px; }
+.zerotier-status-card { display:flex; align-items:center; gap:14px; padding:18px; border:1px solid var(--border); border-radius:14px; background:var(--panel); }
+.zerotier-status-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:12px; background:var(--soft); color:var(--accent); flex:none; }
+.zerotier-status-copy { display:flex; flex:1; min-width:0; flex-direction:column; gap:4px; }
+.zerotier-status-copy b { font-size:15px; }
+.zerotier-status-copy small,.zerotier-network-main small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.zerotier-pill { border-radius:20px; padding:5px 10px; font-size:11px; font-weight:700; }
+.zerotier-pill.online { color:#6ed6a0; background:rgba(55,180,112,.13); }
+.zerotier-pill.offline { color:var(--muted); background:var(--soft); }
+.zerotier-panel { padding:18px; border:1px solid var(--border); border-radius:14px; background:var(--panel); }
+.zerotier-panel h3 { display:flex; align-items:center; gap:8px; margin:0 0 10px; font-size:15px; }
+.zerotier-join-row { display:flex; gap:9px; margin:12px 0 7px; }
+.zerotier-join-row input { flex:1; min-width:0; }
+.zerotier-network { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--border); }
+.zerotier-network-main { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.zerotier-guide { display:grid; gap:7px; }
+.zerotier-guide b { margin-top:8px; font-size:13px; }
+.zerotier-guide p,.zerotier-troubleshoot li { margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
+.zerotier-troubleshoot ul { margin:0; padding-left:19px; display:grid; gap:7px; }
+@media (max-width:700px) { .zerotier-join-row { flex-direction:column; } .zerotier-status-card { align-items:flex-start; flex-wrap:wrap; } .zerotier-pill { margin-left:62px; } }

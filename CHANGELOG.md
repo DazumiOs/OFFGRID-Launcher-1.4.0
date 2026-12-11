@@ -1,4 +1,14 @@
-# Changelog
+# OffGrid Launcher — Changelog
+
+## 1.6.22 — ZeroTier Integration
+- Додано вкладку «Мультиплеєр» для керування ZeroTier у Windows.
+- Перевірка встановлення ZeroTier One та стану системної служби.
+- Запуск служби з підтвердженням UAC Windows.
+- Підключення та відключення від мережі за Network ID.
+- Відображення мереж, стану та призначених IP-адрес.
+- Додано інструкцію зі створення мережі, авторизації друзів і підключення до LAN-світу.
+- Додано базову пам’ятку з усунення проблем підключення.
+
 
 ## 1.6.21
 - Added per-build Snapshots: create, list, restore and delete checkpoints.

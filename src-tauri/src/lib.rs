@@ -5,6 +5,7 @@ mod modpack;
 mod pack;
 mod store;
 mod snapshots;
+mod zerotier;
 
 use store::{e2s, Instance, Settings};
 use tauri::AppHandle;
@@ -755,6 +756,11 @@ pub fn run() {
             snapshots::create_snapshot,
             snapshots::restore_snapshot,
             snapshots::delete_snapshot,
+            zerotier::get_zerotier_status,
+            zerotier::join_zerotier_network,
+            zerotier::leave_zerotier_network,
+            zerotier::start_zerotier_service,
+            zerotier::open_zerotier_app,
             list_test_game_versions,
             list_instances,
             create_instance,

@@ -45,3 +45,9 @@ Local PNG skins are stored in this Windows user profile's WebView storage, not u
 - Compact Modrinth modpack catalog cards with short descriptions, latest version, download count and update date.
 - Dedicated modpack details window: description, author, mod list, versions and screenshots.
 - Install a specific modpack version directly from its details window.
+
+## ZeroTier Multiplayer (Windows)
+
+The Multiplayer tab integrates with an existing ZeroTier One installation. OffGrid can inspect the ZeroTier service, request an elevated service start through Windows UAC, join/leave a network by its 16-character Network ID, and display network status and assigned addresses. Network creation and member authorization remain in ZeroTier Central; OffGrid never asks for a ZeroTier account password or API token.
+
+Install ZeroTier One from https://www.zerotier.com/download/ and create/manage networks at https://central.zerotier.com/. A private-network owner must authorize each new member device in ZeroTier Central. Minecraft LAN hosting and Windows Firewall configuration remain separate from ZeroTier connectivity.

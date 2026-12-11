@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3, Upload, Star, Package } from "lucide-react";
+import { Blocks, FolderOpen, Import, Play, Plus, Settings as Cog, Share2, Trash2, X, Search, Download, Minus, House, Palette, Trophy, ChevronRight, UserRound, Layers3, Upload, Star, Package, Network, Wifi, WifiOff, RefreshCw, ExternalLink, CircleHelp } from "lucide-react";
 import { SkinViewer } from "skinview3d";
 
 type Instance = { id: string; name: string; version: string; loader: string; mods: number; installed: boolean };
@@ -17,6 +17,8 @@ type ModHit = { project_id: string; slug: string; title: string; description: st
 type LocalMod = { filename: string; enabled: boolean; size: number };
 type WorldInfo = { name: string; size_bytes: number };
 type SnapshotInfo = { id: string; created: string; size: number; name: string };
+type ZeroTierNetwork = { id: string; name: string; status: string; assigned_addresses: string[] };
+type ZeroTierStatus = { supported: boolean; installed: boolean; service_running: boolean; cli_available: boolean; node_id: string; version: string; networks: ZeroTierNetwork[]; message: string };
 type ModUpdate = { project_id: string; title: string; latest_version: string; current_files: string[]; latest_files: string[] };
 type DependencyIssue = { mod_title: string; dependency_title: string; status: string; detail: string };
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
@@ -26,7 +28,7 @@ type AssetDetails = { project_id:string; icon_url?:string; title:string; descrip
 type AssetVersion = { version_id:string; name:string; game_versions:string[]; loaders:string[]; version_type:string; date_published:string; downloads:number; changelog:string };
 type Progress = { stage: string; done: number; total: number };
 type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackdetails" | "assetdetails" | "modpackinstall" | "skinsinstall" | "importchoice";
-type MainView = "dashboard" | "home" | "worlds" | "snapshots" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
+type MainView = "dashboard" | "multiplayer" | "home" | "worlds" | "snapshots" | "modrinth" | "mods" | "shaders" | "shaderpacks" | "resourcepacks" | "resourcepacks-installed" | "modpacks" | "skins";
 
 const ZIP_FILTER = [{ name: "OffGrid збірка", extensions: ["zip"] }];
 
@@ -246,6 +248,9 @@ export default function App() {
   const [worlds, setWorlds] = useState<WorldInfo[]>([]);
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [zeroTierStatus, setZeroTierStatus] = useState<ZeroTierStatus | null>(null);
+  const [zeroTierNetworkId, setZeroTierNetworkId] = useState("");
+  const [zeroTierBusy, setZeroTierBusy] = useState(false);
   const [testVersions, setTestVersions] = useState<string[]>([]);
   const [worldQuery, setWorldQuery] = useState("");
   const [worldBusy, setWorldBusy] = useState(false);
@@ -1263,6 +1268,10 @@ export default function App() {
   }, [view, active?.id, modSort, shaderSort]);
 
   const loadWorlds = async () => { if (!active) return; setWorldBusy(true); try { setWorlds(await invoke<WorldInfo[]>("list_instance_worlds", { id: active.id })); } catch (e) { setNotice(String(e)); } finally { setWorldBusy(false); } };
+  const refreshZeroTier = async () => { setZeroTierBusy(true); try { setZeroTierStatus(await invoke<ZeroTierStatus>("get_zerotier_status")); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
+  const startZeroTier = async () => { setZeroTierBusy(true); try { setNotice(await invoke<string>("start_zerotier_service")); window.setTimeout(() => void refreshZeroTier(), 3500); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
+  const joinZeroTier = async () => { setZeroTierBusy(true); try { setNotice(await invoke<string>("join_zerotier_network", { networkId: zeroTierNetworkId.trim() })); setZeroTierNetworkId(""); await refreshZeroTier(); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
+  const leaveZeroTier = async (id: string) => { const ok = await ask(`Від'єднати цей комп'ютер від мережі ${id}?`, { title: "ZeroTier", kind: "warning", okLabel: "Від'єднати", cancelLabel: "Скасувати" }); if (!ok) return; setZeroTierBusy(true); try { setNotice(await invoke<string>("leave_zerotier_network", { networkId: id })); await refreshZeroTier(); } catch (e) { setNotice(String(e)); } finally { setZeroTierBusy(false); } };
   const loadSnapshots = async () => { if (!active) return; try { setSnapshots(await invoke<SnapshotInfo[]>("list_snapshots", { id: active.id })); } catch (e) { setNotice(String(e)); } };
   const createSnapshot = async () => { if (!active) return; const name = window.prompt("Назва контрольної точки", `Перед змінами · ${new Date().toLocaleString()}`); if (name === null) return; setSnapshotBusy(true); try { await invoke("create_snapshot", { id: active.id, name }); await loadSnapshots(); setNotice("Контрольну точку створено. Світи не включалися."); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
   const restoreSnapshot = async (item: SnapshotInfo) => { if (!active) return; const ok = await ask(`Відновити «${item.name}»? Поточний стан буде автоматично збережено перед відновленням. Світи не змінюватимуться.`, { title: "Відновлення контрольної точки", kind: "warning", okLabel: "Відновити", cancelLabel: "Скасувати" }); if (!ok) return; setSnapshotBusy(true); try { setNotice(await invoke<string>("restore_snapshot", { id: active.id, snapshotId: item.id })); await loadSnapshots(); await loadLocalMods(); await loadLocalShaders(); await loadLocalResourcepacks(); } catch (e) { setNotice(String(e)); } finally { setSnapshotBusy(false); } };
@@ -1352,6 +1361,9 @@ export default function App() {
           <button className={`row add nav-home ${view === "dashboard" ? "on" : ""}`} onClick={() => setView("dashboard")}>
             <House size={16} /> Головна
           </button>
+          <button className={`row add ${view === "multiplayer" ? "on" : ""}`} onClick={() => { setView("multiplayer"); void refreshZeroTier(); }}>
+            <Network size={16} /> Мультиплеєр
+          </button>
           <div className="sidebar-caption">МОЇ ЗБІРКИ</div>
           <input className="instance-search" value={instanceQuery} onChange={e => setInstanceQuery(e.target.value)} placeholder="Пошук збірок…" />
           <select className="instance-sort" value={instanceSort} onChange={e => setInstanceSort(e.target.value)}><option value="recent">Нещодавні</option><option value="name">За назвою</option><option value="version">За версією</option><option value="loader">За завантажувачем</option></select>
@@ -1436,6 +1448,22 @@ export default function App() {
                 {dashboardPacksLoading && <p className="mod-empty">Завантажую популярні збірки з Modrinth…</p>}
                 {!dashboardPacksLoading && !dashboardPacks.length && <p className="mod-empty">Не вдалося отримати список збірок. Перевір підключення до інтернету.</p>}
               </div>
+            </div>
+          ) : view === "multiplayer" ? (
+            <div className="local-mods zerotier-page">
+              <div className="skin-manager-head"><div><span className="eyebrow">OFFGRID MULTIPLAYER</span><h1><Network size={25}/> Мультиплеєр</h1><p>Підключайся до друзів через приватну віртуальну мережу ZeroTier.</p></div><button className="ghost" onClick={() => void refreshZeroTier()} disabled={zeroTierBusy}><RefreshCw size={15}/> Оновити статус</button></div>
+              <div className="zerotier-status-card">
+                <div className="zerotier-status-icon">{zeroTierStatus?.service_running ? <Wifi size={25}/> : <WifiOff size={25}/>}</div>
+                <div className="zerotier-status-copy"><b>{zeroTierStatus?.service_running ? "ZeroTier запущено" : zeroTierStatus?.installed ? "ZeroTier не запущено" : "ZeroTier не встановлено"}</b><small>{zeroTierStatus?.message || "Перевіряємо стан ZeroTier…"}</small></div>
+                <span className={`zerotier-pill ${zeroTierStatus?.service_running ? "online" : "offline"}`}>{zeroTierStatus?.service_running ? "Активний" : "Неактивний"}</span>
+              </div>
+              {!zeroTierStatus?.installed && <div className="zerotier-panel"><h3>Встановлення ZeroTier</h3><p className="lead">Для роботи потрібен офіційний клієнт ZeroTier One. Після встановлення повернися сюди та натисни «Перевірити».</p><button className="primary" onClick={() => void invoke("open_external_url", { url: "https://www.zerotier.com/download/" })}><Download size={15}/> Завантажити ZeroTier <ExternalLink size={14}/></button></div>}
+              {zeroTierStatus?.installed && !zeroTierStatus.service_running && <div className="zerotier-panel"><h3>Запуск ZeroTier</h3><p className="lead">OffGrid запустить системну службу ZeroTier. Windows може показати запит контролю облікових записів (UAC) — підтверди його.</p><button className="primary" onClick={() => void startZeroTier()} disabled={zeroTierBusy}><Play size={15}/> Запустити ZeroTier</button></div>}
+              {zeroTierStatus?.installed && <div className="zerotier-panel"><div className="local-mods-head"><h3>Підключення до мережі</h3><button className="ghost" onClick={() => void invoke("open_zerotier_app").catch(e => setNotice(String(e)))}><ExternalLink size={14}/> Відкрити ZeroTier</button></div><p className="lead">Встав 16-значний Network ID, який створив ти або твій друг на сайті ZeroTier Central.</p><div className="zerotier-join-row"><input value={zeroTierNetworkId} onChange={e => setZeroTierNetworkId(e.target.value.replace(/[^a-fA-F0-9]/g, "").slice(0,16))} placeholder="Наприклад: a1b2c3d4e5f67890" maxLength={16}/><button className="primary" onClick={() => void joinZeroTier()} disabled={zeroTierBusy || !zeroTierStatus.service_running || zeroTierNetworkId.length !== 16}>Підключитися</button></div><small style={{color:"var(--muted)"}}>Підключення можливе після запуску служби ZeroTier.</small></div>}
+              {zeroTierStatus?.networks && zeroTierStatus.networks.length > 0 && <div className="zerotier-panel"><h3>Мої мережі</h3>{zeroTierStatus.networks.map(network => <div className="zerotier-network" key={network.id}><div className="zerotier-network-main"><b>{network.name || "ZeroTier Network"}</b><small>{network.id} · {network.status}</small>{network.assigned_addresses.map(address => <small key={address}>IP: {address}</small>)}</div><button className="ghost" onClick={() => void leaveZeroTier(network.id)} disabled={zeroTierBusy}>Від'єднати</button></div>)}</div>}
+              <div className="zerotier-panel"><h3><CircleHelp size={18}/> Інструкція для гри з друзями</h3><div className="zerotier-guide"><b>1. Створи мережу</b><p>Відкрий ZeroTier Central, увійди в обліковий запис і натисни Create A Network. Скопіюй Network ID.</p><button className="ghost" onClick={() => void invoke("open_external_url", { url: "https://central.zerotier.com/" })}>Відкрити ZeroTier Central <ExternalLink size={14}/></button><b>2. Підключи друзів</b><p>Надішли їм Network ID. Нехай вони встановлять ZeroTier і вставлять код у OffGrid.</p><b>3. Авторизуй їхні пристрої</b><p>У ZeroTier Central відкрий свою мережу, знайди нового учасника в Members та увімкни Authorize. Без цього приватна мережа не пустить друга.</p><b>4. Запусти Minecraft</b><p>Один гравець відкриває світ для LAN. Друг підключається до ZeroTier IP господаря та порту, який показав Minecraft у чаті.</p></div></div>
+              <div className="zerotier-panel zerotier-troubleshoot"><h3>Друг не може підключитися?</h3><ul><li>Перевір, що ZeroTier запущений на обох комп'ютерах.</li><li>Переконайся, що обидва пристрої авторизовані власником мережі.</li><li>Перевір ZeroTier IP, порт LAN-світу та правила Windows Firewall.</li><li>Якщо мережа працює, але Minecraft не пускає офлайн-профіль, може знадобитися сумісний мод Offline LAN для вашої версії та завантажувача.</li></ul></div>
+              <p className="lead">ZeroTier створює приватну мережу, але не запускає Minecraft-сервер автоматично. Для гри один із гравців має відкрити світ для LAN або запустити окремий сервер.</p>
             </div>
           ) : view === "skins" ? (
             <div className="skin-manager">
