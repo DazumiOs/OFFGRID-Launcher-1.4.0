@@ -21,7 +21,7 @@ type DependencyIssue = { mod_title: string; dependency_title: string; status: st
 type ModpackHit = { project_id: string; slug: string; title: string; description: string; icon_url?: string; downloads: number; follows: number; author: string; date_published: string; date_modified: string; latest_version: string; versions: string[]; categories: string[]; available_versions: ModpackVersionHit[] };
 type ModpackDetails = { project_id: string; version_id: string; title: string; version_name: string; minecraft_version: string; loader: string; changelog: string; description: string; author: string; downloads: number; follows: number; date_published: string; date_modified: string; version_type: string; gallery: string[]; mods: string[] };
 type ModpackVersionHit = { version_id: string; name: string; minecraft_version: string; loader: string; date_published: string };
-type AssetDetails = { project_id:string; title:string; description:string; body:string; author:string; downloads:number; follows:number; date_created:string; date_modified:string; gallery:string[]; game_versions:string[]; license:string };
+type AssetDetails = { project_id:string; icon_url?:string; title:string; description:string; body:string; author:string; downloads:number; follows:number; date_created:string; date_modified:string; gallery:string[]; game_versions:string[]; license:string };
 type AssetVersion = { version_id:string; name:string; game_versions:string[]; loaders:string[]; version_type:string; date_published:string; downloads:number; changelog:string };
 type Progress = { stage: string; done: number; total: number };
 type Modal = null | "diagnostics" | "rename" | "duplicate" | "create" | "settings" | "share" | "linkimport" | "missingmods" | "modpacklink" | "modpackpreview" | "modpackdetails" | "assetdetails" | "modpackinstall" | "skinsinstall" | "importchoice";
@@ -68,7 +68,24 @@ function renderModpackInline(text: string, references: Record<string, string> = 
 
 function ModpackMarkdown({ source }: { source: string }) {
   const references: Record<string, string> = {};
-  const contentLines = source.replace(/\r/g, "").split("\n").filter((line) => {
+  // Modrinth descriptions may mix Markdown with a limited set of HTML tags.
+  // Convert common formatting to Markdown instead of displaying raw markup.
+  const normalizedSource = source
+    .replace(/<iframe\b[^>]*src=["']([^"']+)["'][^>]*>[\s\S]*?<\/iframe>/gi, (_m, url: string) => `\n[Відкрити відео](${url})\n`)
+    .replace(/<img\b[^>]*src=["']([^"']+)["'][^>]*alt=["']([^"']*)["'][^>]*\/?\s*>/gi, (_m, url: string, alt: string) => `\n![${alt}](${url})\n`)
+    .replace(/<img\b[^>]*alt=["']([^"']*)["'][^>]*src=["']([^"']+)["'][^>]*\/?\s*>/gi, (_m, alt: string, url: string) => `\n![${alt}](${url})\n`)
+    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, url: string, label: string) => `[${label.replace(/<[^>]+>/g, "").trim() || url}](${url})`)
+    .replace(/<br\s*\/?\s*>/gi, "\n")
+    .replace(/<\/?(?:center|div|span|p)\b[^>]*>/gi, "\n")
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, level: string, text: string) => `\n${"#".repeat(Number(level))} ${text.replace(/<[^>]+>/g, "").trim()}\n`)
+    .replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, "**$2**")
+    .replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, "*$2*")
+    .replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/li>/gi, "\n")
+    .replace(/<\/?(?:ul|ol)\b[^>]*>/gi, "\n")
+    .replace(/<hr\b[^>]*\/?\s*>/gi, "\n---\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'");
+  const contentLines = normalizedSource.replace(/\r/g, "").split("\n").filter((line) => {
     const definition = line.trim().match(/^\[([^\]]+)\]:\s*<?(https?:\/\/\S+)>?/);
     if (!definition) return true;
     references[definition[1].trim().toLowerCase()] = definition[2].replace(/[)>]+$/, "");
@@ -1804,7 +1821,7 @@ export default function App() {
             {modal === "assetdetails" && (
               <div className="modpack-detail-modal asset-detail-modal">
                 <div className="modal-head"><h2>{assetType === "shader" ? "Інформація про шейдерпак" : "Інформація про ресурспак"}</h2><button className="icon" onClick={()=>setModal(null)}><X size={18}/></button></div>
-                {assetDetails && <div className="modpack-detail-hero"><div className="mod-icon"><Layers3 size={28}/></div><div><h2>{assetDetails.title}</h2><p>Автор: {assetDetails.author}</p><small>{assetDetails.downloads.toLocaleString("uk-UA")} завантажень · {assetDetails.follows.toLocaleString("uk-UA")} підписників · Оновлено {assetDetails.date_modified ? new Date(assetDetails.date_modified).toLocaleDateString("uk-UA") : "—"}</small></div></div>}
+                {assetDetails && <div className="modpack-detail-hero"><div className="modpack-detail-asset-icon">{assetDetails.icon_url ? <img src={assetDetails.icon_url} alt=""/> : <div className="mod-icon"><Layers3 size={28}/></div>}</div><div><h2>{assetDetails.title}</h2><p>Автор: {assetDetails.author}</p><small>{assetDetails.downloads.toLocaleString("uk-UA")} завантажень · {assetDetails.follows.toLocaleString("uk-UA")} підписників · Оновлено {assetDetails.date_modified ? new Date(assetDetails.date_modified).toLocaleDateString("uk-UA") : "—"}</small></div></div>}
                 <div className="modpack-detail-tabs"><button className={assetTab==="description"?"on":""} onClick={()=>setAssetTab("description")}>Опис</button><button className={assetTab==="versions"?"on":""} onClick={()=>setAssetTab("versions")}>Версії ({assetVersions.length})</button><button className={assetTab==="gallery"?"on":""} onClick={()=>setAssetTab("gallery")}>Скріншоти ({assetDetails?.gallery.length ?? 0})</button></div>
                 <div className="modpack-detail-content">
                   {assetLoading && <p className="mod-empty">Завантаження інформації Modrinth…</p>}

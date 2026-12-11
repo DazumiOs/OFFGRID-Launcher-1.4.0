@@ -1,4 +1,4 @@
-## 1.6.18
+## 1.6.19\n- Fixed Modrinth shader/resource-pack project icons in detail windows.\n- Improved mixed Markdown/HTML description rendering, including images and links.\n\n## 1.6.18
 - Додано детальні сторінки Modrinth для шейдерів і ресурспаків.
 - Додано перегляд опису, автора, статистики, галереї та доступних версій.
 - Додано встановлення конкретної сумісної версії з перевіркою SHA-1.

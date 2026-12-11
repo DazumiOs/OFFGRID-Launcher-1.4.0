@@ -857,6 +857,7 @@ pub struct ModrinthAssetVersion {
 #[derive(Clone, Serialize)]
 pub struct ModrinthAssetDetails {
     pub project_id: String,
+    pub icon_url: Option<String>,
     pub title: String,
     pub description: String,
     pub body: String,
@@ -900,7 +901,7 @@ pub async fn get_modrinth_asset_details(project_id: String) -> Result<ModrinthAs
     }
     let gallery = v["gallery"].as_array().into_iter().flatten().filter_map(|g| g["url"].as_str().or_else(|| g.as_str()).map(str::to_string)).collect();
     Ok(ModrinthAssetDetails {
-        project_id, title: v["title"].as_str().unwrap_or("Без назви").to_string(),
+        project_id, icon_url: v["icon_url"].as_str().map(str::to_string), title: v["title"].as_str().unwrap_or("Без назви").to_string(),
         description: v["description"].as_str().unwrap_or("").to_string(), body: v["body"].as_str().unwrap_or("").to_string(),
         author, downloads: v["downloads"].as_u64().unwrap_or(0), follows: v["followers"].as_u64().unwrap_or(0),
         date_created: v["published"].as_str().unwrap_or("").to_string(), date_modified: v["updated"].as_str().unwrap_or("").to_string(),
