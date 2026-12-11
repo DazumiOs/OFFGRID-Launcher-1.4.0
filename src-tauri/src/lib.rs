@@ -547,11 +547,63 @@ async fn import_share_manifest(app: AppHandle, manifest: String) -> Result<Strin
 
 
 #[derive(serde::Serialize)]
+struct RepairFinding {
+    severity: String,
+    title: String,
+    detail: String,
+    evidence: String,
+    recommendation: String,
+}
+
+#[derive(serde::Serialize)]
 struct InstanceDiagnostics {
     latest_log: String,
     latest_crash_name: String,
     latest_crash: String,
     crash_count: usize,
+    findings: Vec<RepairFinding>,
+}
+
+// Smart Repair v1: evidence-based diagnostics only. This function never changes game files.
+fn analyze_repair_findings(log: &str, crash: &str) -> Vec<RepairFinding> {
+    let combined = format!("{}\n{}", log, crash);
+    let lower = combined.to_lowercase();
+    let mut findings = Vec::new();
+    let rules: [(&[&str], &str, &str, &str, &str); 10] = [
+        (&["outofmemoryerror", "java heap space", "gc overhead limit exceeded"], "critical", "Недостатньо пам’яті Java", "У логах є ознака вичерпання Java heap.", "Зменшити навантаження або обережно збільшити виділену пам’ять у налаштуваннях. Не виділяй більше пам’яті, ніж реально доступно системі."),
+        (&["unsupportedclassversionerror", "class file version"], "critical", "Несумісна версія Java", "Знайдено помилку формату/версії Java-класу.", "Перевір версію Java для цієї версії Minecraft і модлоадера. Не замінюй Java випадковою збіркою."),
+        (&["modresolutionexception", "requires version", "depends on", "missing mandatory dependencies", "incompatible mod set"], "high", "Проблема залежностей або сумісності модів", "Лог містить повідомлення про невирішені залежності чи несумісний набір модів.", "Перевір названі в повідомленні моди, їхні версії, завантажувач і залежності. Вимикай або оновлюй моди по одному після створення контрольної точки."),
+        (&["org.spongepowered.asm.mixin", "mixin apply failed", "mixinapplyerror", "critical injection failure"], "high", "Помилка Mixin", "Знайдено помилку застосування Mixin — часто вона пов’язана з несумісністю модів або версій.", "Знайди перший мод у стеку помилки Mixin і перевір його сумісність із версією Minecraft, завантажувачем та іншими модами."),
+        (&["nosuchmethoderror", "noclassdeffounderror", "classnotfoundexception"], "high", "Відсутній клас або метод", "Java не знайшла клас або метод, який очікує код.", "Перевір залежності та сумісність модів. Не завантажуй окремі DLL/JAR з невідомих сайтів."),
+        (&["duplicate mod", "duplicate mods", "found duplicate", "already registered"], "high", "Можливий дублікат мода", "Лог повідомляє про повторний мод або ідентифікатор.", "Перевір папку mods на дублікати різних версій одного мода. Перед видаленням створи контрольну точку."),
+        (&["failed to load mod", "failed to load mods", "error loading mods", "mod loading has failed"], "high", "Помилка завантаження мода", "Завантажувач повідомляє, що один або кілька модів не завантажилися.", "Переглянь першу конкретну помилку вище в журналі та перевір названий мод. Загальне повідомлення саме по собі не визначає винуватця."),
+        (&["glfw error", "opengl", "pixel format", "failed to create window", "could not create gl context"], "medium", "Проблема графічного середовища", "Знайдено повідомлення про створення вікна або графічний контекст.", "Онови драйвер відеокарти з офіційного джерела, вимкни графічні моди/шейдери для перевірки та повтори запуск."),
+        (&["could not reserve enough space", "not enough space", "no space left on device"], "high", "Недостатньо системних ресурсів або місця", "Лог містить помилку резервування пам’яті чи вільного місця.", "Перевір вільне місце на диску та доступну оперативну пам’ять. Закрий зайві програми й повтори запуск."),
+        (&["accessdeniedexception", "permission denied", "access is denied"], "medium", "Відмовлено в доступі до файлів", "Процес не зміг отримати доступ до одного з файлів або каталогів.", "Перевір права доступу до папки збірки та чи не блокує файл антивірус. Не запускай лаунчер від адміністратора без конкретної потреби."),
+    ];
+    for (needles, severity, title, detail, recommendation) in rules {
+        if let Some(needle) = needles.iter().find(|needle| lower.contains(**needle)) {
+            let needle = *needle;
+            let evidence = combined.lines()
+                .find(|line| line.to_lowercase().contains(needle))
+                .unwrap_or("Збіг знайдено в тексті журналу.")
+                .trim().chars().take(240).collect::<String>();
+            findings.push(RepairFinding {
+                severity: severity.to_string(), title: title.to_string(), detail: detail.to_string(),
+                evidence, recommendation: recommendation.to_string(),
+            });
+        }
+    }
+    if findings.is_empty() {
+        findings.push(RepairFinding {
+            severity: "info".into(),
+            title: "Типову причину автоматично не визначено".into(),
+            detail: "У доступному фрагменті логів не знайдено відомих сигнатур. Це не означає, що проблеми немає.".into(),
+            evidence: "Перевірено останній лог і найновіший crash-report, якщо він існує.".into(),
+            recommendation: "Якщо гра вилетіла, надішли повний crash-report або launcher.log. Для точнішого аналізу потрібен контекст помилки, а не лише код завершення.".into(),
+        });
+    }
+    findings
 }
 
 #[tauri::command]
@@ -591,7 +643,8 @@ fn get_instance_diagnostics(app: AppHandle, id: String) -> Result<InstanceDiagno
         ("".to_string(), "Звітів про аварійне завершення не знайдено.".to_string())
     };
 
-    Ok(InstanceDiagnostics { latest_log, latest_crash_name, latest_crash, crash_count })
+    let findings = analyze_repair_findings(&latest_log, &latest_crash);
+    Ok(InstanceDiagnostics { latest_log, latest_crash_name, latest_crash, crash_count, findings })
 }
 
 #[tauri::command]

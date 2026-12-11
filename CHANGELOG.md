@@ -1,3 +1,11 @@
+# OffGrid Launcher 1.7.0 — Smart Repair (development preview)
+
+- Added evidence-based analysis of the latest Minecraft log and crash report.
+- Detects common signatures for Java heap exhaustion, Java class-version mismatch, missing/incompatible mod dependencies, Mixin failures, missing classes/methods, duplicate mods, mod loading failures, graphics initialization errors, insufficient resources/disk space, and file access errors.
+- Displays severity, matched log evidence, and a suggested next check in the existing diagnostics window.
+- Analysis is read-only: no mods, configs, worlds, or launcher files are modified automatically.
+- This is the first Smart Repair increment; it does not yet perform automatic repairs.
+
 # OffGrid Launcher 1.6.30 — Native ZeroTier Helper
 
 - Replaced the PowerShell-based elevated ZeroTier command runner with a native Windows UAC helper mode in the OffGrid executable.

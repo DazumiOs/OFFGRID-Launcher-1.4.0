@@ -954,3 +954,21 @@ body, #root, .app { min-width:1160px; min-height:780px; }
 .zt-peer-row b,.zt-peer-row small { overflow-wrap:anywhere; }
 .zt-peer-row small { color:var(--muted); font-size:12px; }
 .zt-port-input { max-width:110px; }
+
+
+/* OffGrid 1.7.0 — Smart Repair evidence panel */
+.smart-repair-panel { display: grid; gap: 9px; margin: 12px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.018); }
+.smart-repair-heading { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+.smart-repair-heading span { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 400; }
+.repair-finding { padding: 10px; border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px; background: rgba(0,0,0,.14); }
+.repair-finding.severity-critical { border-left-color: #ef4444; }
+.repair-finding.severity-high { border-left-color: #f97316; }
+.repair-finding.severity-medium { border-left-color: #eab308; }
+.repair-finding.severity-info { border-left-color: #64748b; }
+.repair-finding-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.repair-finding-title b { font-size: 12px; }
+.repair-finding-title small { color: var(--muted); font-size: 10px; white-space: nowrap; }
+.repair-finding p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.repair-evidence { display: block; margin-top: 7px; color: var(--muted); font: 10px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.repair-finding .repair-recommendation { color: var(--text); }
+.repair-disclaimer { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
