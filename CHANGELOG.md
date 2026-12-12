@@ -416,3 +416,12 @@
 - Fixed `Option<String>` / `String` mismatch when adding a confirmed JAR class candidate.
 - Kept the Mixin-reference parsing and warning-filter changes from 1.7.2.
 - Rust compilation must be confirmed by GitHub Actions before installation.
+
+## 1.7.4 — Diagnostics workspace and crash prompt
+
+- Rebuilt diagnostics as a large workspace matching the Settings window pattern.
+- Build title and close control remain fixed; only diagnostic content scrolls.
+- Refresh, copy, and open-folder actions stay in a fixed footer.
+- Abnormal Minecraft exit automatically opens diagnostics for the exact build that exited.
+- Diagnostics retains the build identity even if the active build changes.
+- Candidate label no longer claims every owner class came from a stack frame.

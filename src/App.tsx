@@ -200,6 +200,8 @@ export default function App() {
   const [diagnostics, setDiagnostics] = useState<InstanceDiagnostics | null>(null);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [diagnosticsTab, setDiagnosticsTab] = useState<"crash" | "log">("crash");
+  const [diagnosticsBuildName, setDiagnosticsBuildName] = useState("");
+  const [diagnosticsInstanceId, setDiagnosticsInstanceId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [running, setRunning] = useState<string[]>([]);
@@ -453,14 +455,16 @@ export default function App() {
         setRunning((r) => r.filter((x) => x !== e.payload.id));
         const code = e.payload.code;
         if (code !== null && code !== 0) {
-          setNotice(`Minecraft закрився з помилкою (код ${code}). Подробиці — файл launcher.log у папці збірки.`);
+          const exitedBuild = instances.find((item) => item.id === e.payload.id);
+          setNotice(`Minecraft аварійно завершив роботу${code !== null ? ` (код ${code})` : ""}. Відкриваю діагностику…`);
+          void openDiagnosticsFor(e.payload.id, exitedBuild?.name || "Збірка Minecraft");
         }
       }),
     ];
     return () => {
       subs.forEach((p) => p.then((off) => off()).catch(() => {}));
     };
-  }, []);
+  }, [instances]);
 
   const saveSettings = async () => {
     try {
@@ -798,13 +802,15 @@ export default function App() {
     }
   };
 
-  const openDiagnostics = async () => {
-    if (!active) return;
+  const openDiagnosticsFor = async (instanceId: string, buildName: string) => {
+    if (!instanceId) return;
+    setDiagnosticsInstanceId(instanceId);
+    setDiagnosticsBuildName(buildName || "Збірка Minecraft");
     setModal("diagnostics");
     setDiagnosticsBusy(true);
     setDiagnostics(null);
     try {
-      const result = await invoke<InstanceDiagnostics>("get_instance_diagnostics", { id: active.id });
+      const result = await invoke<InstanceDiagnostics>("get_instance_diagnostics", { id: instanceId });
       setDiagnostics(result);
       setDiagnosticsTab(result.crash_count > 0 ? "crash" : "log");
     } catch (e) {
@@ -812,6 +818,11 @@ export default function App() {
     } finally {
       setDiagnosticsBusy(false);
     }
+  };
+
+  const openDiagnostics = async () => {
+    if (!active) return;
+    await openDiagnosticsFor(active.id, active.name);
   };
 
   const openSettings = async () => {
@@ -1798,7 +1809,7 @@ export default function App() {
 
       {modal && (
         <div className="backdrop" onClick={() => (modal === "settings" ? closeSettings() : setModal(null))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal ${modal === "diagnostics" ? "diagnostics-modal-shell" : ""}`} onClick={(e) => e.stopPropagation()}>
             {modal === "create" && (
               <>
                 <div className="modal-head">
@@ -2033,45 +2044,55 @@ export default function App() {
                 </div>
               </>
             )}
-            {modal === "diagnostics" && active && (
-              <>
-                <div className="modal-head">
-                  <h2>Діагностика · {active.name}</h2>
-                  <button className="icon" onClick={() => setModal(null)}><X size={18}/></button>
+            {modal === "diagnostics" && (
+              <div className="diagnostics-modal">
+                <div className="diagnostics-header">
+                  <div className="diagnostics-title">
+                    <span className="eyebrow">OFFGRID SMART REPAIR V3</span>
+                    <h2>Діагностика · {diagnosticsBuildName || active?.name || "Збірка Minecraft"}</h2>
+                    <p>{diagnosticsBusy ? "Перевіряю останній запуск Minecraft…" : diagnostics ? `Знайдено звітів про аварійне завершення: ${diagnostics.crash_count}` : "Аналіз журналів Minecraft"}</p>
+                  </div>
+                  <button className="icon" onClick={() => setModal(null)} title="Закрити діагностику"><X size={18}/></button>
                 </div>
-                {diagnosticsBusy ? <p className="lead">Збираю логи та перевіряю звіти…</p> : diagnostics && (
-                  <>
-                    <p className="lead">Знайдено звітів про аварійне завершення: <b>{diagnostics.crash_count}</b></p>
-                    <section className="smart-repair-panel">
-                      <div className="smart-repair-heading"><Activity size={17}/><b>Smart Repair · Інтелектуальна діагностика</b><span>без автоматичних змін</span></div>
-                      <p className="repair-summary"><b>Підсумок:</b> {diagnostics.summary}</p>
-                      {diagnostics.findings.map((finding, index) => <article className={`repair-finding severity-${finding.severity}`} key={`${finding.title}-${index}`}>
-                        <div className="repair-finding-title"><b>{finding.title}</b><small>{finding.severity === "critical" ? "Критично" : finding.severity === "high" ? "Високий пріоритет" : finding.severity === "medium" ? "Середній пріоритет" : "Інформація"}</small></div>
-                        <p>{finding.detail}</p>
-                        <small className="repair-evidence">Ознака: {finding.evidence}</small>
-                        {finding.suspected_mods.length > 0 && <div className="repair-candidates"><b>Мод-власник класу зі стеку:</b>{finding.suspected_mods.map(candidate => <div className="repair-candidate-item" key={`${candidate.filename}-${candidate.matched_class}`}><strong>{candidate.display_name}</strong><small>{candidate.filename}{candidate.mod_id ? ` · ID: ${candidate.mod_id}` : ""}{candidate.version ? ` · Версія: ${candidate.version}` : ""}</small><code>{candidate.matched_class}</code><small>Збіг: {candidate.confidence}</small><small>{candidate.reason}</small></div>)}</div>}
-                        <small className="repair-confidence">Рівень впевненості евристики: {finding.confidence}</small>
-                        <p className="repair-recommendation"><b>Що перевірити:</b> {finding.recommendation}</p>
-                      </article>)}
-                      <p className="repair-disclaimer">Це пошук відомих ознак у логах, а не гарантований діагноз. Файли збірки не змінюються.</p>
-                    </section>
-                    <div className="view-tabs">
-                      <button className={diagnosticsTab === "crash" ? "on" : ""} onClick={() => setDiagnosticsTab("crash")}>Останній звіт</button>
-                      <button className={diagnosticsTab === "log" ? "on" : ""} onClick={() => setDiagnosticsTab("log")}>Останній лог</button>
-                    </div>
-                    {diagnosticsTab === "crash" && diagnostics.latest_crash_name && <small>{diagnostics.latest_crash_name}</small>}
-                    <pre className="diagnostics-output">{diagnosticsTab === "crash" ? diagnostics.latest_crash : diagnostics.latest_log}</pre>
-                    <div className="modal-actions">
-                      <button className="ghost" onClick={() => void openDiagnostics()}>Оновити</button>
-                      <button className="ghost" onClick={() => {
-                        const text = diagnosticsTab === "crash" ? diagnostics.latest_crash : diagnostics.latest_log;
-                        void navigator.clipboard.writeText(text).then(() => setNotice("Лог скопійовано.")).catch(() => setNotice("Не вдалося скопіювати лог."));
-                      }}>Копіювати текст</button>
-                      <button className="play small" onClick={() => invoke("open_instance_folder", { id: active.id, kind: "root" }).catch((e) => setNotice(String(e)))}>Відкрити папку збірки</button>
-                    </div>
-                  </>
-                )}
-              </>
+                <div className="diagnostics-content">
+                  {diagnosticsBusy ? <div className="diagnostics-loading"><Activity size={22}/><b>Збираю дані для діагностики…</b><span>Перевіряю crash-report, latest.log та встановлені моди.</span></div> : diagnostics && (
+                    <>
+                      <section className="smart-repair-panel">
+                        <div className="smart-repair-heading"><Activity size={17}/><b>Smart Repair · Інтелектуальна діагностика</b><span>без автоматичних змін</span></div>
+                        <p className="repair-summary"><b>Підсумок:</b> {diagnostics.summary}</p>
+                        {diagnostics.findings.map((finding, index) => <article className={`repair-finding severity-${finding.severity}`} key={`${finding.title}-${index}`}>
+                          <div className="repair-finding-title"><b>{finding.title}</b><small>{finding.severity === "critical" ? "Критично" : finding.severity === "high" ? "Високий пріоритет" : finding.severity === "medium" ? "Середній пріоритет" : "Інформація"}</small></div>
+                          <p>{finding.detail}</p>
+                          <small className="repair-evidence">Ознака: {finding.evidence}</small>
+                          {finding.suspected_mods.length > 0 && <div className="repair-candidates"><b>Мод-власник знайденого класу:</b>{finding.suspected_mods.map(candidate => <div className="repair-candidate-item" key={`${candidate.filename}-${candidate.matched_class}`}><strong>{candidate.display_name}</strong><small>{candidate.filename}{candidate.mod_id ? ` · ID: ${candidate.mod_id}` : ""}{candidate.version ? ` · Версія: ${candidate.version}` : ""}</small><code>{candidate.matched_class}</code><small>Збіг: {candidate.confidence}</small><small>{candidate.reason}</small></div>)}</div>}
+                          <small className="repair-confidence">Рівень впевненості евристики: {finding.confidence}</small>
+                          <p className="repair-recommendation"><b>Що перевірити:</b> {finding.recommendation}</p>
+                        </article>)}
+                        <p className="repair-disclaimer">Це пошук відомих ознак у логах, а не гарантований діагноз. Файли збірки не змінюються.</p>
+                      </section>
+                      <div className="diagnostics-log-section">
+                        <div className="view-tabs">
+                          <button className={diagnosticsTab === "crash" ? "on" : ""} onClick={() => setDiagnosticsTab("crash")}>Останній звіт</button>
+                          <button className={diagnosticsTab === "log" ? "on" : ""} onClick={() => setDiagnosticsTab("log")}>Останній лог</button>
+                        </div>
+                        {diagnosticsTab === "crash" && diagnostics.latest_crash_name && <small className="diagnostics-file-name">{diagnostics.latest_crash_name}</small>}
+                        <pre className="diagnostics-output">{diagnosticsTab === "crash" ? (diagnostics.latest_crash || "Звіт про аварійне завершення не знайдено. Основні відомості доступні у latest.log.") : diagnostics.latest_log}</pre>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="diagnostics-footer">
+                  <span>{diagnosticsInstanceId ? "Діагностика лише читає файли збірки та нічого не змінює." : "Вибери збірку, щоб переглянути діагностику."}</span>
+                  <div className="diagnostics-footer-actions">
+                    <button className="ghost" onClick={() => void openDiagnosticsFor(diagnosticsInstanceId || active?.id || "", diagnosticsBuildName || active?.name || "")} disabled={diagnosticsBusy || !(diagnosticsInstanceId || active?.id)}>Оновити</button>
+                    <button className="ghost" onClick={() => {
+                      const text = diagnosticsTab === "crash" ? (diagnostics?.latest_crash || "") : (diagnostics?.latest_log || "");
+                      void navigator.clipboard.writeText(text).then(() => setNotice("Текст діагностики скопійовано.")).catch(() => setNotice("Не вдалося скопіювати текст."));
+                    }} disabled={!diagnostics}>Копіювати текст</button>
+                    <button className="play small" onClick={() => diagnosticsInstanceId && invoke("open_instance_folder", { id: diagnosticsInstanceId, kind: "root" }).catch((e) => setNotice(String(e)))} disabled={!diagnosticsInstanceId}>Відкрити папку збірки</button>
+                  </div>
+                </div>
+              </div>
             )}
             {modal === "importchoice" && (
               <>
