@@ -410,3 +410,9 @@
 
 - Parse real Fabric/Sponge `config.json:MixinClass from mod <id>` failure references.
 - Add regression test based on the actual reported log line.
+
+## 1.7.3 — Fix Rust type mismatch in Mixin attribution
+
+- Fixed `Option<String>` / `String` mismatch when adding a confirmed JAR class candidate.
+- Kept the Mixin-reference parsing and warning-filter changes from 1.7.2.
+- Rust compilation must be confirmed by GitHub Actions before installation.

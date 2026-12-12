@@ -43,3 +43,7 @@ Validate against real Fabric, Forge and NeoForge crash reports, then build a loa
 - Added a regression test using the exact format from the user's Minecraft 1.21.1/Fabric 0.20.1 log.
 - Existing WARN-only ClassNotFoundException filtering remains in place; the Adorn optional-target warning must not be promoted as the crash cause.
 - Build and test status: not executed here. Run GitHub Actions before installing.
+
+## 1.7.3 build fix
+
+The `if let Some(class_name) = matched_class` binding now supplies `matched_class: class_name` to `ModCandidate`, unwrapping the Option safely without panic.

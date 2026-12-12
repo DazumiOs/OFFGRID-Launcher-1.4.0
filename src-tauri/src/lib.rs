@@ -783,7 +783,7 @@ fn inspect_mod_archives(mods_dir: &std::path::Path, stack_classes: &[(String, St
                 mod_id: mod_id.clone(),
                 display_name: if display_name.is_empty() { filename.clone() } else { display_name.clone() },
                 version: version.clone(),
-                matched_class,
+                matched_class: class_name,
                 confidence: "Висока для належності класу".into(),
                 reason: "Клас підтверджено всередині JAR (за кадром стеку або явним посиланням Mixin). Це встановлює власника класу, але не доводить, що саме мод є першопричиною збою.".into(),
             });
